@@ -1,0 +1,523 @@
+import React from 'react';
+import { COMPONENT_DEFS, getPinWorldPosition } from '../../engine/componentMeta';
+import { evaluateWireThermal } from '../../engine/physics';
+import type { CircuitComponent, Wire, WireSimulationResult } from '../../engine/types';
+import { buildSvgPathWithBridges, type CrossingBridge } from '../../utils/wireGeometry';
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+interface Rect {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+function getComponentBodyRect(comp: CircuitComponent, pad = 12): Rect | null {
+  if (comp.type === 'breadboard') return null;
+  const def = COMPONENT_DEFS[comp.type];
+  if (!def) return null;
+  const rad = ((comp.rotation % 180) + 180) % 180;
+  const swapped = rad === 90;
+  const hw = (swapped ? def.height : def.width) / 2 + pad;
+  const hh = (swapped ? def.width : def.height) / 2 + pad;
+  return {
+    minX: comp.x - hw,
+    maxX: comp.x + hw,
+    minY: comp.y - hh,
+    maxY: comp.y + hh,
+  };
+}
+
+function segmentHitsRect(a: Point, b: Point, r: Rect): boolean {
+  const minX = Math.min(a.x, b.x);
+  const maxX = Math.max(a.x, b.x);
+  const minY = Math.min(a.y, b.y);
+  const maxY = Math.max(a.y, b.y);
+  if (Math.abs(a.y - b.y) < 0.5) {
+    // horizontal
+    return a.y > r.minY && a.y < r.maxY && maxX > r.minX && minX < r.maxX;
+  }
+  if (Math.abs(a.x - b.x) < 0.5) {
+    // vertical
+    return a.x > r.minX && a.x < r.maxX && maxY > r.minY && minY < r.maxY;
+  }
+  return false;
+}
+
+function detourPointsAroundRects(pts: Point[], rects: Rect[]): Point[] {
+  if (rects.length === 0) return pts;
+  let result = pts;
+  for (const r of rects) {
+    const next: Point[] = [result[0]];
+    for (let i = 0; i < result.length - 1; i++) {
+      const a = result[i];
+      const b = result[i + 1];
+      // Skip short stub segments right at the pin exits
+      if (i === 0 || i === result.length - 2 || !segmentHitsRect(a, b, r)) {
+        next.push(b);
+        continue;
+      }
+      if (Math.abs(a.y - b.y) < 0.5) {
+        // Detour horizontal segment above or below the component body
+        const goAbove = Math.abs(a.y - r.minY) <= Math.abs(r.maxY - a.y);
+        const detourY = goAbove ? r.minY - 8 : r.maxY + 8;
+        next.push({ x: a.x, y: detourY }, { x: b.x, y: detourY }, b);
+      } else if (Math.abs(a.x - b.x) < 0.5) {
+        // Detour vertical segment left or right of the component body
+        const goLeft = Math.abs(a.x - r.minX) <= Math.abs(r.maxX - a.x);
+        const detourX = goLeft ? r.minX - 8 : r.maxX + 8;
+        next.push({ x: detourX, y: a.y }, { x: detourX, y: b.y }, b);
+      } else {
+        next.push(b);
+      }
+    }
+    result = next;
+  }
+  return result;
+}
+
+function collapsePoints(pts: Point[]): Point[] {
+  // Remove consecutive duplicates first
+  const dedup: Point[] = [];
+  for (const pt of pts) {
+    const prev = dedup[dedup.length - 1];
+    if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) > 0.5) {
+      dedup.push(pt);
+    }
+  }
+  // Remove redundant middle points on straight horizontal or vertical runs (including reversals)
+  let changed = true;
+  let curr = dedup;
+  while (changed && curr.length > 2) {
+    changed = false;
+    const next: Point[] = [curr[0]];
+    for (let i = 1; i < curr.length - 1; i++) {
+      const a = next[next.length - 1];
+      const b = curr[i];
+      const c = curr[i + 1];
+      const sameX = Math.abs(a.x - b.x) < 0.5 && Math.abs(b.x - c.x) < 0.5;
+      const sameY = Math.abs(a.y - b.y) < 0.5 && Math.abs(b.y - c.y) < 0.5;
+      if (sameX || sameY) {
+        changed = true;
+        continue;
+      }
+      next.push(b);
+    }
+    next.push(curr[curr.length - 1]);
+    curr = next;
+  }
+  return curr;
+}
+
+/**
+ * Generates a neat rounded orthogonal (Manhattan) SVG path between two pins.
+ */
+export function buildOrthogonalPath(
+  p1: { x: number; y: number; dirX: number; dirY: number },
+  p2: { x: number; y: number; dirX: number; dirY: number },
+  avoidRects: Rect[] = []
+): string {
+  const stub = 20;
+  const s1: Point = { x: p1.x + p1.dirX * stub, y: p1.y + p1.dirY * stub };
+  const s2: Point = { x: p2.x + p2.dirX * stub, y: p2.y + p2.dirY * stub };
+
+  let pts: Point[] = [{ x: p1.x, y: p1.y }, s1];
+
+  const dx = s2.x - s1.x;
+  const dy = s2.y - s1.y;
+
+  const r1 = avoidRects[0];
+  const r2 = avoidRects[1];
+
+  if (Math.abs(p1.dirX) === Math.abs(p2.dirX)) {
+    // Both horizontal or both vertical
+    if (Math.abs(p1.dirX) > 0) {
+      const midX = s1.x + dx / 2;
+      pts.push({ x: midX, y: s1.y }, { x: midX, y: s2.y });
+    } else {
+      const midY = s1.y + dy / 2;
+      pts.push({ x: s1.x, y: midY }, { x: s2.x, y: midY });
+    }
+  } else {
+    // Perpendicular exit directions: pick side-clearance route if direct corner crosses either body
+    const cornerA: Point = Math.abs(p1.dirX) > 0 ? { x: s2.x, y: s1.y } : { x: s1.x, y: s2.y };
+    const hitsAny =
+      avoidRects.some(
+        (r) => segmentHitsRect(s1, cornerA, r) || segmentHitsRect(cornerA, s2, r)
+      );
+
+    if (!hitsAny) {
+      pts.push(cornerA);
+    } else if (Math.abs(p1.dirX) > 0 && r2) {
+      // p1 exits horizontally, p2 exits vertically -> skirt past the closer vertical edge of r2
+      const goLeft = s1.x <= (r2.minX + r2.maxX) / 2;
+      const sideX = goLeft ? r2.minX - 10 : r2.maxX + 10;
+      pts.push({ x: sideX, y: s1.y }, { x: sideX, y: s2.y });
+    } else if (Math.abs(p2.dirX) > 0 && r1) {
+      // p1 exits vertically, p2 exits horizontally -> skirt past the closer vertical edge of r1
+      const goLeft = s2.x <= (r1.minX + r1.maxX) / 2;
+      const sideX = goLeft ? r1.minX - 10 : r1.maxX + 10;
+      pts.push({ x: s1.x, y: s2.y }, { x: sideX, y: s2.y });
+      // Ensure we skirt cleanly when s1 is opposite s2.y across r1
+      if (segmentHitsRect(s1, { x: s1.x, y: s2.y }, r1)) {
+        pts = [{ x: p1.x, y: p1.y }, s1, { x: sideX, y: s1.y }, { x: sideX, y: s2.y }];
+      }
+    } else {
+      pts.push(cornerA);
+    }
+  }
+
+  pts.push(s2, { x: p2.x, y: p2.y });
+  // Final body-avoidance pass for any remaining crossings
+  const hasCrossing = avoidRects.some((r) => {
+    for (let i = 1; i < pts.length - 2; i++) {
+      if (segmentHitsRect(pts[i], pts[i + 1], r)) return true;
+    }
+    return false;
+  });
+  if (hasCrossing) {
+    // Check if routing via outer side of r2 (when p2 is vertical) clears everything cleanly
+    if (Math.abs(p2.dirY) > 0 && r2) {
+      const goRight = s1.x >= (r2.minX + r2.maxX) / 2;
+      const sideX = goRight ? r2.maxX + 10 : r2.minX - 10;
+      const candidate: Point[] = [
+        { x: p1.x, y: p1.y },
+        s1,
+        { x: sideX, y: s1.y },
+        { x: sideX, y: s2.y },
+        s2,
+        { x: p2.x, y: p2.y },
+      ];
+      pts = detourPointsAroundRects(candidate, avoidRects);
+    } else {
+      pts = detourPointsAroundRects(pts, avoidRects);
+    }
+  }
+
+  const clean = collapsePoints(pts);
+
+  if (clean.length <= 2) {
+    return clean.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`).join(' ');
+  }
+
+  // Round corners slightly for polished wiring appearance
+  const radius = 8;
+  let d = `M ${clean[0].x} ${clean[0].y}`;
+  for (let i = 1; i < clean.length - 1; i++) {
+    const prev = clean[i - 1];
+    const curr = clean[i];
+    const next = clean[i + 1];
+    const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    const d2 = Math.hypot(next.x - curr.x, next.y - curr.y);
+    const r = Math.min(radius, d1 / 2, d2 / 2);
+    if (r < 1) {
+      d += ` L ${curr.x} ${curr.y}`;
+      continue;
+    }
+    const ax = curr.x - ((curr.x - prev.x) / d1) * r;
+    const ay = curr.y - ((curr.y - prev.y) / d1) * r;
+    const bx = curr.x + ((next.x - curr.x) / d2) * r;
+    const by = curr.y + ((next.y - curr.y) / d2) * r;
+    d += ` L ${ax} ${ay} Q ${curr.x} ${curr.y} ${bx} ${by}`;
+  }
+  const last = clean[clean.length - 1];
+  d += ` L ${last.x} ${last.y}`;
+  return d;
+}
+
+export function pointsToRoundedPath(pts: Point[], radius = 8): string {
+  const clean = collapsePoints(pts);
+  if (clean.length <= 2) {
+    return clean.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`).join(' ');
+  }
+  let d = `M ${clean[0].x} ${clean[0].y}`;
+  for (let i = 1; i < clean.length - 1; i++) {
+    const prev = clean[i - 1];
+    const curr = clean[i];
+    const next = clean[i + 1];
+    const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    const d2 = Math.hypot(next.x - curr.x, next.y - curr.y);
+    const r = Math.min(radius, d1 / 2, d2 / 2);
+    if (r < 1) {
+      d += ` L ${curr.x} ${curr.y}`;
+      continue;
+    }
+    const ax = curr.x - ((curr.x - prev.x) / d1) * r;
+    const ay = curr.y - ((curr.y - prev.y) / d1) * r;
+    const bx = curr.x + ((next.x - curr.x) / d2) * r;
+    const by = curr.y + ((next.y - curr.y) / d2) * r;
+    d += ` L ${ax} ${ay} Q ${curr.x} ${curr.y} ${bx} ${by}`;
+  }
+  const last = clean[clean.length - 1];
+  d += ` L ${last.x} ${last.y}`;
+  return d;
+}
+
+/**
+ * Expands a list of anchor points (pin1, ...waypoints, pin2) into a clean orthogonal polyline.
+ */
+export function buildWaypointPoints(anchors: Point[]): Point[] {
+  if (anchors.length <= 1) return anchors;
+  const out: Point[] = [anchors[0]];
+  for (let i = 0; i < anchors.length - 1; i++) {
+    const a = anchors[i];
+    const b = anchors[i + 1];
+    if (Math.abs(a.x - b.x) > 0.5 && Math.abs(a.y - b.y) > 0.5) {
+      // Horizontal-first orthogonal elbow
+      out.push({ x: b.x, y: a.y });
+    }
+    out.push(b);
+  }
+  return collapsePoints(out);
+}
+
+interface WireRendererProps {
+  wire: Wire;
+  componentsById: Map<string, CircuitComponent>;
+  points?: Point[];
+  bridges?: CrossingBridge[];
+  isSelected: boolean;
+  isSimulating: boolean;
+  simResult?: WireSimulationResult;
+  onSelect: (wireId: string) => void;
+  onWaypointPointerDown?: (e: React.PointerEvent, wireId: string, wpIndex: number) => void;
+  onWaypointDoubleClick?: (e: React.MouseEvent, wireId: string, wpIndex: number) => void;
+  onInsertWaypoint?: (e: React.PointerEvent, wireId: string, insertIndex: number, pt: Point) => void;
+  onSegmentPointerDown?: (e: React.PointerEvent, wireId: string, segIndex: number, isHoriz: boolean) => void;
+}
+
+export const WireRenderer: React.FC<WireRendererProps> = ({
+  wire,
+  componentsById,
+  points,
+  bridges = [],
+  isSelected,
+  isSimulating,
+  simResult,
+  onSelect,
+  onWaypointPointerDown,
+  onWaypointDoubleClick,
+  onInsertWaypoint,
+  onSegmentPointerDown,
+}) => {
+  const fromComp = componentsById.get(wire.from.componentId);
+  const toComp = componentsById.get(wire.to.componentId);
+  if (!fromComp || !toComp) return null;
+
+  const p1 = getPinWorldPosition(fromComp, wire.from.pin);
+  const p2 = getPinWorldPosition(toComp, wire.to.pin);
+  if (!p1 || !p2) return null;
+
+  const hasManualWaypoints = Boolean(wire.waypoints && wire.waypoints.length > 0);
+  const polyPts: Point[] =
+    points && points.length >= 2
+      ? points
+      : hasManualWaypoints
+        ? buildWaypointPoints([{ x: p1.x, y: p1.y }, ...(wire.waypoints ?? []), { x: p2.x, y: p2.y }])
+        : [];
+
+  let d: string;
+  if (polyPts.length >= 2 && bridges.length > 0) {
+    d = buildSvgPathWithBridges(polyPts, bridges, 6);
+  } else if (polyPts.length >= 2) {
+    d = pointsToRoundedPath(polyPts);
+  } else {
+    const avoidRects: Rect[] = [];
+    const r1 = getComponentBodyRect(fromComp, 10);
+    const r2 = getComponentBodyRect(toComp, 10);
+    if (r1) avoidRects.push(r1);
+    if (r2) avoidRects.push(r2);
+    d = buildOrthogonalPath(p1, p2, avoidRects);
+  }
+
+  const isBurned = Boolean(wire.burned);
+  const isActive = isSimulating && !isBurned && simResult?.active;
+  const current = simResult?.current ?? 0;
+  const thermal = isSimulating
+    ? evaluateWireThermal(isBurned ? 0 : current, wire.gaugeMm2, isBurned)
+    : evaluateWireThermal(0, wire.gaugeMm2, isBurned);
+  const displayStroke = thermal.colorOverride ?? wire.color;
+  const isHot = isSimulating && !isBurned && (thermal.thermalState === 'warm' || thermal.thermalState === 'overheated');
+
+  // Speed proportional to current magnitude (faster = higher current)
+  const durationSec = Math.max(0.28, Math.min(1.6, 0.018 / Math.max(0.005, Math.abs(current))));
+  const reverse = current < 0;
+
+  // Midpoint anchors for quick click-and-drag bend insertion when selected
+  const handleAnchors: Point[] = [
+    { x: p1.x, y: p1.y },
+    ...(wire.waypoints ?? []),
+    { x: p2.x, y: p2.y },
+  ];
+
+  return (
+    <g
+      className="cursor-pointer"
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect(wire.id);
+      }}
+    >
+      {/* Generous invisible hit area for easy selection */}
+      <path d={d} fill="none" stroke="transparent" strokeWidth={14} strokeLinecap="round" strokeLinejoin="round" />
+
+      {/* Warm/Overheat thermal glow halo */}
+      {isHot && (
+        <path
+          d={d}
+          fill="none"
+          stroke={thermal.thermalState === 'overheated' ? '#ef4444' : '#f97316'}
+          strokeWidth={10}
+          strokeOpacity={thermal.thermalState === 'overheated' ? 0.38 : 0.25}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="wire-heat-pulse pointer-events-none"
+        />
+      )}
+
+      {/* Selection halo */}
+      {isSelected && (
+        <path
+          d={d}
+          fill="none"
+          stroke="#0284c7"
+          strokeWidth={8}
+          strokeOpacity={0.32}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+
+      {/* Main wire */}
+      <path
+        d={d}
+        fill="none"
+        stroke={displayStroke}
+        strokeWidth={isSelected ? 4 : wire.gaugeMm2 && wire.gaugeMm2 >= 2.5 ? 3.8 : wire.gaugeMm2 && wire.gaugeMm2 <= 0.5 ? 2.4 : 3}
+        strokeDasharray={isBurned ? '6 6' : undefined}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={`transition-[stroke-width,stroke] ${
+          !isBurned && !thermal.colorOverride && wire.color === '#334155' ? 'dark:stroke-slate-400' : ''
+        }`}
+      />
+
+      {/* Interactive invisible orthogonal segment drag handles */}
+      {polyPts.length >= 2 &&
+        onSegmentPointerDown &&
+        polyPts.slice(0, -1).map((a, segIdx) => {
+          const b = polyPts[segIdx + 1];
+          const isHoriz = Math.abs(a.y - b.y) < 1;
+          const isVert = Math.abs(a.x - b.x) < 1;
+          if (!isHoriz && !isVert) return null;
+          if (Math.hypot(b.x - a.x, b.y - a.y) < 22) return null;
+          return (
+            <line
+              key={`seg-${segIdx}`}
+              x1={a.x}
+              y1={a.y}
+              x2={b.x}
+              y2={b.y}
+              stroke="transparent"
+              strokeWidth={12}
+              className={isHoriz ? 'cursor-ns-resize' : 'cursor-ew-resize'}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                onSegmentPointerDown(e, wire.id, segIdx, isHoriz);
+              }}
+            />
+          );
+        })}
+
+      {/* Animated current flow when simulating (AC oscillates back and forth, DC flows steadily) */}
+      {isActive && simResult?.isAc && (
+        <path
+          d={d}
+          fill="none"
+          stroke="#fb923c"
+          strokeWidth={4}
+          strokeDasharray="6 10"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="wire-ac-flow pointer-events-none"
+          style={{ animationDuration: '0.65s' }}
+        />
+      )}
+      {isActive && !simResult?.isAc && (
+        <path
+          d={d}
+          fill="none"
+          stroke="#fef08a"
+          strokeWidth={4}
+          strokeDasharray="3 21"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="wire-current-flow pointer-events-none"
+          style={{
+            animationDuration: `${durationSec}s`,
+            animationDirection: reverse ? 'reverse' : 'normal',
+          }}
+        />
+      )}
+
+      {/* Manual wire bend handles & midpoint '+' inserters when selected */}
+      {isSelected && (
+        <g>
+          {handleAnchors.slice(0, -1).map((a, segIdx) => {
+            const b = handleAnchors[segIdx + 1];
+            const dist = Math.hypot(b.x - a.x, b.y - a.y);
+            if (dist < 44) return null;
+            const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+            return (
+              <g
+                key={`ins-${segIdx}`}
+                transform={`translate(${mid.x}, ${mid.y})`}
+                className="cursor-copy"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onInsertWaypoint?.(e, wire.id, segIdx, mid);
+                }}
+              >
+                <circle r={9} fill="transparent" />
+                <circle
+                  r={5.5}
+                  className="fill-white stroke-sky-600 dark:fill-slate-900 dark:stroke-sky-400"
+                  strokeWidth={1.5}
+                />
+                <path d="M -2.5 0 L 2.5 0 M 0 -2.5 L 0 2.5" className="stroke-sky-600 dark:stroke-sky-400" strokeWidth={1.4} strokeLinecap="round" />
+              </g>
+            );
+          })}
+          {(wire.waypoints ?? []).map((wp, idx) => (
+            <g
+              key={`wp-${idx}`}
+              transform={`translate(${wp.x}, ${wp.y})`}
+              className="cursor-grab active:cursor-grabbing"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onWaypointPointerDown?.(e, wire.id, idx);
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                onWaypointDoubleClick?.(e, wire.id, idx);
+              }}
+            >
+              <circle r={11} fill="transparent" />
+              <circle
+                r={5.5}
+                fill="#0284c7"
+                stroke="#ffffff"
+                strokeWidth={2}
+              />
+            </g>
+          ))}
+        </g>
+      )}
+    </g>
+  );
+};

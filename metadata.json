@@ -1,0 +1,6 @@
+{
+  "name": "Mạch Ký — Mô phỏng mạch điện DC",
+  "description": "Ứng dụng web PWA học tập và mô phỏng mạch điện DC cơ bản bằng phương pháp phân tích nút (MNA) và định luật Ohm ngay trên trình duyệt.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

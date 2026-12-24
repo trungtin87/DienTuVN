@@ -1,0 +1,1364 @@
+import { create } from 'zustand';
+import {
+  compileBlocklyWorkspace,
+  DEFAULT_BLINK_BLOCKLY_STATE,
+  McuBlocklyRunner,
+} from '../engine/blocklyRuntime';
+import { COMPONENT_DEFS } from '../engine/componentMeta';
+import { DEFAULT_PROJECT } from '../engine/presets';
+import { solveCircuit } from '../engine/solver';
+import type {
+  CircuitComponent,
+  CircuitComponentProperties,
+  CircuitProject,
+  ComponentType,
+  McuRuntimeState,
+  SavedComponentGroup,
+  SimulationResult,
+  Wire,
+  WireEndpoint,
+  WireGauge,
+  WireJunction,
+  WireWaypoint,
+} from '../engine/types';
+import {
+  loadProjectFromStorage,
+  loadSavedGroups,
+  loadThemeFromStorage,
+  parseGroupJson,
+  saveProjectToStorage,
+  saveSavedGroups,
+  saveThemeToStorage,
+} from '../utils/storage';
+
+export const GRID_SIZE = 20;
+const MAX_HISTORY = 40;
+const DEFAULT_TRANSIENT_DT = 0.05; // 50ms fixed simulation step
+
+export function snapToGrid(value: number): number {
+  return Math.round(value / GRID_SIZE) * GRID_SIZE;
+}
+
+interface Snapshot {
+  components: CircuitComponent[];
+  wires: Wire[];
+  junctions: WireJunction[];
+}
+
+export type Selection =
+  | { kind: 'component'; id: string }
+  | { kind: 'wire'; id: string }
+  | null;
+
+// Module-level mutable transient runtime kept outside Redux/Zustand snapshots for smooth ticking
+let capacitorVoltages: Record<string, number> = {};
+let mcuRunners: Record<string, McuBlocklyRunner> = {};
+let componentHeat: Record<string, number> = {};
+let wireHeat: Record<string, number> = {};
+let timerAccum: Record<string, number> = {};
+let timerActiveIds: Record<string, boolean> = {};
+let overloadHeat: Record<string, number> = {};
+let simTimeSec = 0;
+
+function getOscPhaseHighSnapshot(components: CircuitComponent[]): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const c of components) {
+    if (c.type === 'ic_555') {
+      const freq = Math.max(0.2, Math.min(20, c.properties.oscFreqHz ?? 1));
+      const period = 1 / freq;
+      out[c.id] = (simTimeSec % period) < period * 0.5;
+    }
+  }
+  return out;
+}
+
+function getMcuStatesSnapshot(): Record<string, McuRuntimeState> {
+  const out: Record<string, McuRuntimeState> = {};
+  for (const [id, runner] of Object.entries(mcuRunners)) {
+    out[id] = {
+      digitalOut: { ...runner.state.digitalOut },
+      lcdLines: [runner.state.lcdLines[0], runner.state.lcdLines[1]],
+    };
+  }
+  return out;
+}
+
+function resetTransientRuntime(
+  components: CircuitComponent[],
+  blocklyState: Record<string, unknown> | null
+) {
+  capacitorVoltages = {};
+  mcuRunners = {};
+  componentHeat = {};
+  wireHeat = {};
+  timerAccum = {};
+  timerActiveIds = {};
+  overloadHeat = {};
+  simTimeSec = 0;
+  const compiled = compileBlocklyWorkspace(blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE);
+  for (const c of components) {
+    if (c.type === 'capacitor') {
+      capacitorVoltages[c.id] = 0;
+    } else if (c.type === 'mcu') {
+      mcuRunners[c.id] = new McuBlocklyRunner(compiled);
+    }
+  }
+}
+
+function syncMcuRunnersProgram(
+  components: CircuitComponent[],
+  blocklyState: Record<string, unknown> | null
+) {
+  const compiled = compileBlocklyWorkspace(blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE);
+  const existingIds = new Set<string>();
+  for (const c of components) {
+    if (c.type === 'mcu') {
+      existingIds.add(c.id);
+      if (mcuRunners[c.id]) {
+        mcuRunners[c.id].setProgram(compiled);
+      } else {
+        mcuRunners[c.id] = new McuBlocklyRunner(compiled);
+      }
+    }
+  }
+  for (const id of Object.keys(mcuRunners)) {
+    if (!existingIds.has(id)) delete mcuRunners[id];
+  }
+}
+
+interface CircuitState {
+  projectName: string;
+  components: CircuitComponent[];
+  wires: Wire[];
+  junctions: WireJunction[];
+  blocklyState: Record<string, unknown> | null;
+  codeDrawerOpen: boolean;
+  selection: Selection;
+  selectionSource: 'canvas' | 'palette';
+  selectedComponentIds: string[];
+  savedGroups: SavedComponentGroup[];
+  pendingWireFrom: WireEndpoint | null;
+  pendingWaypoints: WireWaypoint[];
+  activeWireColor: string;
+  isSimulating: boolean;
+  buzzerMuted: boolean;
+  simulationResult: SimulationResult | null;
+  mcuPinSnapshot: Record<string, McuRuntimeState>;
+  history: Snapshot[];
+  future: Snapshot[];
+  theme: 'light' | 'dark';
+  showPinLabels: boolean;
+  toastMessage: { text: string; tone: 'info' | 'success' | 'error' } | null;
+
+  // Actions
+  setProjectName: (name: string) => void;
+  setTheme: (theme: 'light' | 'dark') => void;
+  toggleTheme: () => void;
+  toggleShowPinLabels: () => void;
+  toggleBuzzerMute: () => void;
+  setCodeDrawerOpen: (open: boolean) => void;
+  toggleCodeDrawer: () => void;
+  setBlocklyState: (state: Record<string, unknown> | null) => void;
+  setActiveWireColor: (color: string) => void;
+  setSelection: (selection: Selection, source?: 'canvas' | 'palette') => void;
+  toggleSelectComponent: (id: string) => void;
+  clearMultiSelection: () => void;
+  setPendingWireFrom: (endpoint: WireEndpoint | null) => void;
+  addPendingWaypoint: (pt: WireWaypoint) => void;
+  popPendingWaypoint: () => void;
+  showToast: (text: string, tone?: 'info' | 'success' | 'error') => void;
+  clearToast: () => void;
+
+  // History helpers
+  commitHistory: () => void;
+  undo: () => void;
+  redo: () => void;
+
+  // Component manipulation
+  addComponent: (type: ComponentType, x: number, y: number) => string;
+  moveComponent: (id: string, x: number, y: number, snap?: boolean) => void;
+  moveGroup: (groupId: string, dx: number, dy: number, snap?: boolean) => void;
+  setComponentScale: (id: string, scale: number, recordHistory?: boolean) => void;
+  rotateComponent: (id: string) => void;
+  duplicateComponent: (id: string) => void;
+  updateComponentProperties: (
+    id: string,
+    patch: Partial<CircuitComponentProperties>,
+    recordHistory?: boolean
+  ) => void;
+  toggleSwitch: (id: string) => void;
+  deleteSelected: () => void;
+  deleteComponent: (id: string) => void;
+
+  // Grouping & reusable library
+  groupSelectedComponents: (name?: string) => string | null;
+  ungroupComponents: (groupId: string) => void;
+  saveGroupTemplate: (groupId: string, name?: string) => void;
+  insertGroupTemplate: (templateId: string, x: number, y: number) => void;
+  deleteGroupTemplate: (templateId: string) => void;
+  importGroupTemplate: (rawJson: string) => boolean;
+
+  // Wire & repair manipulation
+  addWire: (from: WireEndpoint, to: WireEndpoint, waypoints?: WireWaypoint[]) => boolean;
+  updateWireColor: (id: string, color: string) => void;
+  updateWireGauge: (id: string, gaugeMm2: WireGauge) => void;
+  updateWireWaypoints: (id: string, waypoints: WireWaypoint[] | undefined, recordHistory?: boolean) => void;
+  toggleJunction: (x: number, y: number, wireA: string, wireB: string) => void;
+  replaceComponent: (id: string) => void;
+  replaceFuse: (id: string) => void;
+  resetOverloadRelay: (id: string) => void;
+  testRccb: (id: string) => void;
+  resetScrLatch: (id: string) => void;
+  replaceWire: (id: string) => void;
+  deleteWire: (id: string) => void;
+
+  // Simulation
+  startSimulation: () => void;
+  stopSimulation: () => void;
+  toggleSimulation: () => void;
+  stepSimulation: (dt?: number) => void;
+
+  // Project IO
+  loadProject: (project: CircuitProject) => void;
+  clearAll: () => void;
+  getProjectSnapshot: () => CircuitProject;
+}
+
+function cloneSnapshot(
+  components: CircuitComponent[],
+  wires: Wire[],
+  junctions: WireJunction[]
+): Snapshot {
+  return {
+    components: components.map((c) => ({ ...c, properties: { ...c.properties } })),
+    wires: wires.map((w) => ({
+      ...w,
+      from: { ...w.from },
+      to: { ...w.to },
+      ...(w.waypoints ? { waypoints: w.waypoints.map((pt) => ({ ...pt })) } : {}),
+    })),
+    junctions: junctions.map((j) => ({ ...j, wireIds: [...j.wireIds] })),
+  };
+}
+
+function generateId(prefix: string, existingIds: Set<string>): string {
+  let n = 1;
+  while (existingIds.has(`${prefix}_${n}`)) {
+    n++;
+  }
+  return `${prefix}_${n}`;
+}
+
+function computeInstantSim(
+  isSimulating: boolean,
+  components: CircuitComponent[],
+  wires: Wire[],
+  junctions: WireJunction[] = []
+): SimulationResult | null {
+  if (!isSimulating) return null;
+  const result = solveCircuit(components, wires, {
+    dt: DEFAULT_TRANSIENT_DT,
+    transient: { capacitorVoltages, mcuStates: getMcuStatesSnapshot() },
+    junctions,
+    timerActiveIds,
+    oscPhaseHighIds: getOscPhaseHighSnapshot(components),
+  });
+  capacitorVoltages = { ...result.nextCapacitorVoltages };
+  return result;
+}
+
+const initialProject =
+  typeof window !== 'undefined'
+    ? loadProjectFromStorage() ?? DEFAULT_PROJECT
+    : DEFAULT_PROJECT;
+
+const initialSavedGroups: SavedComponentGroup[] =
+  typeof window !== 'undefined' ? loadSavedGroups() : [];
+
+const initialTheme: 'light' | 'dark' =
+  typeof window !== 'undefined' ? loadThemeFromStorage() : 'light';
+
+function persist(
+  projectName: string,
+  components: CircuitComponent[],
+  wires: Wire[],
+  blocklyState: Record<string, unknown> | null,
+  junctions: WireJunction[] = []
+) {
+  if (typeof window !== 'undefined') {
+    saveProjectToStorage({
+      project_name: projectName,
+      version: '1.0',
+      components,
+      wires,
+      junctions,
+      blocklyState,
+    });
+  }
+}
+
+export const useCircuitStore = create<CircuitState>((set, get) => ({
+  projectName: initialProject.project_name,
+  components: initialProject.components,
+  wires: initialProject.wires,
+  junctions: initialProject.junctions ?? [],
+  blocklyState: initialProject.blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE,
+  codeDrawerOpen: false,
+  selection: null,
+  selectionSource: 'canvas',
+  selectedComponentIds: [],
+  savedGroups: initialSavedGroups,
+  pendingWireFrom: null,
+  pendingWaypoints: [],
+  activeWireColor: '#ef4444',
+  isSimulating: false,
+  buzzerMuted: false,
+  simulationResult: null,
+  mcuPinSnapshot: {},
+  history: [],
+  future: [],
+  theme: initialTheme,
+  showPinLabels: true,
+  toastMessage: null,
+
+  setProjectName: (name) => {
+    const cleaned = name.trim() || 'mach_dien';
+    set({ projectName: cleaned });
+    const { components, wires, blocklyState } = get();
+    persist(cleaned, components, wires, blocklyState);
+  },
+
+  setTheme: (theme) => {
+    set({ theme });
+    if (typeof window !== 'undefined') {
+      saveThemeToStorage(theme);
+    }
+  },
+
+  toggleTheme: () => {
+    const next = get().theme === 'dark' ? 'light' : 'dark';
+    get().setTheme(next);
+  },
+
+  toggleShowPinLabels: () => set((s) => ({ showPinLabels: !s.showPinLabels })),
+  toggleBuzzerMute: () => set((s) => ({ buzzerMuted: !s.buzzerMuted })),
+
+  setCodeDrawerOpen: (open) => set({ codeDrawerOpen: open }),
+  toggleCodeDrawer: () => set((s) => ({ codeDrawerOpen: !s.codeDrawerOpen })),
+
+  setBlocklyState: (blocklyState) => {
+    const { projectName, components, wires, isSimulating } = get();
+    set({ blocklyState });
+    persist(projectName, components, wires, blocklyState);
+    if (isSimulating) {
+      syncMcuRunnersProgram(components, blocklyState);
+    }
+  },
+
+  setActiveWireColor: (color) => set({ activeWireColor: color }),
+  setSelection: (selection, source = 'canvas') =>
+    set({
+      selection,
+      selectionSource: source,
+      selectedComponentIds: selection?.kind === 'component' ? [selection.id] : [],
+    }),
+  toggleSelectComponent: (id) =>
+    set((s) => {
+      const exists = s.selectedComponentIds.includes(id);
+      const nextIds = exists
+        ? s.selectedComponentIds.filter((x) => x !== id)
+        : [...s.selectedComponentIds, id];
+      const nextSel: Selection =
+        nextIds.length > 0 ? { kind: 'component', id: nextIds[nextIds.length - 1] } : null;
+      return {
+        selectedComponentIds: nextIds,
+        selection: nextSel,
+        selectionSource: 'canvas',
+      };
+    }),
+  clearMultiSelection: () => set({ selectedComponentIds: [], selection: null }),
+  setPendingWireFrom: (endpoint) => set({ pendingWireFrom: endpoint, pendingWaypoints: [] }),
+  addPendingWaypoint: (pt) =>
+    set((s) => {
+      const snapped = { x: snapToGrid(pt.x), y: snapToGrid(pt.y) };
+      const last = s.pendingWaypoints[s.pendingWaypoints.length - 1];
+      if (last && last.x === snapped.x && last.y === snapped.y) return {};
+      return { pendingWaypoints: [...s.pendingWaypoints, snapped] };
+    }),
+  popPendingWaypoint: () =>
+    set((s) => ({ pendingWaypoints: s.pendingWaypoints.slice(0, -1) })),
+  showToast: (text, tone = 'info') => set({ toastMessage: { text, tone } }),
+  clearToast: () => set({ toastMessage: null }),
+
+  commitHistory: () => {
+    const { components, wires, junctions, history } = get();
+    const nextHistory = [...history, cloneSnapshot(components, wires, junctions)].slice(-MAX_HISTORY);
+    set({ history: nextHistory, future: [] });
+  },
+
+  undo: () => {
+    const { history, future, components, wires, junctions, isSimulating, projectName, blocklyState } = get();
+    if (history.length === 0) return;
+    const prev = history[history.length - 1];
+    const nextHistory = history.slice(0, -1);
+    const nextFuture = [cloneSnapshot(components, wires, junctions), ...future].slice(0, MAX_HISTORY);
+    set({
+      components: prev.components,
+      wires: prev.wires,
+      junctions: prev.junctions,
+      history: nextHistory,
+      future: nextFuture,
+      selection: null,
+      pendingWireFrom: null,
+      simulationResult: computeInstantSim(isSimulating, prev.components, prev.wires, prev.junctions),
+    });
+    persist(projectName, prev.components, prev.wires, blocklyState, prev.junctions);
+  },
+
+  redo: () => {
+    const { history, future, components, wires, junctions, isSimulating, projectName, blocklyState } = get();
+    if (future.length === 0) return;
+    const next = future[0];
+    const nextFuture = future.slice(1);
+    const nextHistory = [...history, cloneSnapshot(components, wires, junctions)].slice(-MAX_HISTORY);
+    set({
+      components: next.components,
+      wires: next.wires,
+      junctions: next.junctions,
+      history: nextHistory,
+      future: nextFuture,
+      selection: null,
+      pendingWireFrom: null,
+      simulationResult: computeInstantSim(isSimulating, next.components, next.wires, next.junctions),
+    });
+    persist(projectName, next.components, next.wires, blocklyState, next.junctions);
+  },
+
+  addComponent: (type, x, y) => {
+    const state = get();
+    state.commitHistory();
+    const def = COMPONENT_DEFS[type];
+    const ids = new Set(state.components.map((c) => c.id));
+    const id = generateId(def.idPrefix, ids);
+    let targetX = snapToGrid(x);
+    let targetY = snapToGrid(y);
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const collides = state.components.some(
+        (c) => Math.abs(c.x - targetX) < 30 && Math.abs(c.y - targetY) < 30
+      );
+      if (!collides) break;
+      targetX = snapToGrid(targetX + 80);
+      if (attempt % 3 === 2) {
+        targetX = snapToGrid(x);
+        targetY = snapToGrid(targetY + 80);
+      }
+    }
+    const newComp: CircuitComponent = {
+      id,
+      type,
+      x: targetX,
+      y: targetY,
+      rotation: 0,
+      properties: {
+        ...def.defaultProperties,
+        label: def.shortName,
+      },
+    };
+    const components = [...state.components, newComp];
+    if (type === 'mcu' && state.isSimulating) {
+      mcuRunners[id] = new McuBlocklyRunner(
+        compileBlocklyWorkspace(state.blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE)
+      );
+    }
+    set({
+      components,
+      selection: { kind: 'component', id },
+      selectionSource: 'palette',
+      selectedComponentIds: [id],
+      pendingWireFrom: null,
+      simulationResult: computeInstantSim(state.isSimulating, components, state.wires, state.junctions),
+    });
+    persist(state.projectName, components, state.wires, state.blocklyState, state.junctions);
+    return id;
+  },
+
+  moveComponent: (id, x, y, snap = true) => {
+    const nx = snap ? snapToGrid(x) : x;
+    const ny = snap ? snapToGrid(y) : y;
+    set((state) => {
+      const target = state.components.find((c) => c.id === id);
+      if (target && target.x === nx && target.y === ny) return {};
+      const components = state.components.map((c) =>
+        c.id === id ? { ...c, x: nx, y: ny } : c
+      );
+      persist(state.projectName, components, state.wires, state.blocklyState, state.junctions);
+      const hasSpatialCoupling =
+        state.isSimulating &&
+        components.some(
+          (c) =>
+            c.type === 'ldr' ||
+            c.type === 'rf_tx' ||
+            c.type === 'rf_rx'
+        );
+      return hasSpatialCoupling
+        ? {
+            components,
+            simulationResult: computeInstantSim(true, components, state.wires, state.junctions),
+          }
+        : { components };
+    });
+  },
+
+  moveGroup: (groupId, dx, dy, snap = false) => {
+    set((state) => {
+      const rdx = snap ? snapToGrid(dx) : dx;
+      const rdy = snap ? snapToGrid(dy) : dy;
+      if (rdx === 0 && rdy === 0) return {};
+      const components = state.components.map((c) =>
+        c.groupId === groupId ? { ...c, x: c.x + rdx, y: c.y + rdy } : c
+      );
+      persist(state.projectName, components, state.wires, state.blocklyState, state.junctions);
+      const hasSpatialCoupling =
+        state.isSimulating &&
+        components.some((c) => c.type === 'ldr' || c.type === 'rf_tx' || c.type === 'rf_rx');
+      return hasSpatialCoupling
+        ? {
+            components,
+            simulationResult: computeInstantSim(true, components, state.wires, state.junctions),
+          }
+        : { components };
+    });
+  },
+
+  setComponentScale: (id, scale, recordHistory = false) => {
+    const clamped = Math.round(Math.min(1.8, Math.max(0.6, scale)) * 20) / 20;
+    const state = get();
+    if (recordHistory) state.commitHistory();
+    const components = state.components.map((c) =>
+      c.id === id ? { ...c, scale: clamped } : c
+    );
+    set({
+      components,
+      simulationResult: state.isSimulating
+        ? computeInstantSim(true, components, state.wires, state.junctions)
+        : state.simulationResult,
+    });
+    persist(state.projectName, components, state.wires, state.blocklyState, state.junctions);
+  },
+
+  rotateComponent: (id) => {
+    const state = get();
+    state.commitHistory();
+    const components = state.components.map((c) =>
+      c.id === id ? { ...c, rotation: (c.rotation + 90) % 360 } : c
+    );
+    set({
+      components,
+      simulationResult: state.isSimulating
+        ? computeInstantSim(true, components, state.wires)
+        : state.simulationResult,
+    });
+    persist(state.projectName, components, state.wires, state.blocklyState);
+  },
+
+  duplicateComponent: (id) => {
+    const state = get();
+    const target = state.components.find((c) => c.id === id);
+    if (!target) return;
+    state.commitHistory();
+    const def = COMPONENT_DEFS[target.type];
+    const ids = new Set(state.components.map((c) => c.id));
+    const newId = generateId(def.idPrefix, ids);
+    const copy: CircuitComponent = {
+      ...target,
+      id: newId,
+      x: snapToGrid(target.x + 60),
+      y: snapToGrid(target.y + 60),
+      properties: { ...target.properties },
+    };
+    const components = [...state.components, copy];
+    set({
+      components,
+      selection: { kind: 'component', id: newId },
+      simulationResult: computeInstantSim(state.isSimulating, components, state.wires),
+    });
+    persist(state.projectName, components, state.wires, state.blocklyState);
+  },
+
+  updateComponentProperties: (id, patch, recordHistory = true) => {
+    const state = get();
+    if (recordHistory) state.commitHistory();
+    const components = state.components.map((c) =>
+      c.id === id ? { ...c, properties: { ...c.properties, ...patch } } : c
+    );
+    set({
+      components,
+      simulationResult: computeInstantSim(state.isSimulating, components, state.wires, state.junctions),
+    });
+    persist(state.projectName, components, state.wires, state.blocklyState, state.junctions);
+  },
+
+  toggleSwitch: (id) => {
+    const state = get();
+    const target = state.components.find((c) => c.id === id);
+    if (!target) return;
+    if (target.type === 'cb_1p' || target.type === 'cb_3p' || target.type === 'rccb') {
+      if (target.properties.tripped) {
+        state.updateComponentProperties(
+          id,
+          { tripped: false, closed: true, simulatedLeakageMa: 0 },
+          false
+        );
+        state.showToast(`Đã gạt lại ${target.properties.label || id}.`, 'info');
+      } else {
+        state.updateComponentProperties(id, { closed: !target.properties.closed }, false);
+      }
+      return;
+    }
+    state.updateComponentProperties(id, { closed: !target.properties.closed }, false);
+  },
+
+  deleteSelected: () => {
+    const { selection, deleteComponent, deleteWire } = get();
+    if (!selection) return;
+    if (selection.kind === 'component') deleteComponent(selection.id);
+    else deleteWire(selection.id);
+  },
+
+  deleteComponent: (id) => {
+    const state = get();
+    state.commitHistory();
+    const components = state.components.filter((c) => c.id !== id);
+    const wires = state.wires.filter(
+      (w) => w.from.componentId !== id && w.to.componentId !== id
+    );
+    const removedWireIds = new Set(
+      state.wires
+        .filter((w) => w.from.componentId === id || w.to.componentId === id)
+        .map((w) => w.id)
+    );
+    const junctions = state.junctions
+      .map((j) => ({ ...j, wireIds: j.wireIds.filter((wid) => !removedWireIds.has(wid)) }))
+      .filter((j) => j.wireIds.length >= 2);
+    delete capacitorVoltages[id];
+    delete mcuRunners[id];
+    delete componentHeat[id];
+    set({
+      components,
+      wires,
+      junctions,
+      selection: null,
+      pendingWireFrom:
+        state.pendingWireFrom?.componentId === id ? null : state.pendingWireFrom,
+      simulationResult: computeInstantSim(state.isSimulating, components, wires, junctions),
+    });
+    persist(state.projectName, components, wires, state.blocklyState, junctions);
+  },
+
+  addWire: (from, to, waypoints) => {
+    const state = get();
+    if (from.componentId === to.componentId && from.pin === to.pin) {
+      set({ pendingWireFrom: null, pendingWaypoints: [] });
+      return false;
+    }
+
+    const duplicate = state.wires.some(
+      (w) =>
+        (w.from.componentId === from.componentId &&
+          w.from.pin === from.pin &&
+          w.to.componentId === to.componentId &&
+          w.to.pin === to.pin) ||
+        (w.from.componentId === to.componentId &&
+          w.from.pin === to.pin &&
+          w.to.componentId === from.componentId &&
+          w.to.pin === from.pin)
+    );
+    if (duplicate) {
+      set({ pendingWireFrom: null, pendingWaypoints: [] });
+      state.showToast('Hai chân này đã được nối dây.', 'info');
+      return false;
+    }
+
+    state.commitHistory();
+    const wireIds = new Set(state.wires.map((w) => w.id));
+    const id = generateId('wire', wireIds);
+    const color =
+      from.pin === 'neg' ||
+      to.pin === 'neg' ||
+      from.pin === 'cathode' ||
+      to.pin === 'cathode' ||
+      from.pin === 'gnd' ||
+      to.pin === 'gnd'
+        ? '#334155'
+        : state.activeWireColor;
+
+    const cleanWaypoints = waypoints && waypoints.length > 0
+      ? waypoints.map((pt) => ({ x: snapToGrid(pt.x), y: snapToGrid(pt.y) }))
+      : undefined;
+
+    const newWire: Wire = cleanWaypoints
+      ? { id, from, to, color, waypoints: cleanWaypoints }
+      : { id, from, to, color };
+    const wires = [...state.wires, newWire];
+    set({
+      wires,
+      pendingWireFrom: null,
+      pendingWaypoints: [],
+      selection: { kind: 'wire', id },
+      simulationResult: computeInstantSim(state.isSimulating, state.components, wires),
+    });
+    persist(state.projectName, state.components, wires, state.blocklyState);
+    return true;
+  },
+
+  updateWireColor: (id, color) => {
+    const state = get();
+    state.commitHistory();
+    const wires = state.wires.map((w) => (w.id === id ? { ...w, color } : w));
+    set({ wires });
+    persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
+  },
+
+  updateWireGauge: (id, gaugeMm2) => {
+    const state = get();
+    state.commitHistory();
+    wireHeat[id] = 0;
+    const wires = state.wires.map((w) =>
+      w.id === id ? { ...w, gaugeMm2 } : w
+    );
+    set({
+      wires,
+      simulationResult: computeInstantSim(state.isSimulating, state.components, wires, state.junctions),
+    });
+    persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
+  },
+
+  updateWireWaypoints: (id, waypoints, recordHistory = true) => {
+    const state = get();
+    if (recordHistory) state.commitHistory();
+    const wires = state.wires.map((w) => {
+      if (w.id !== id) return w;
+      if (!waypoints || waypoints.length === 0) {
+        const { waypoints: _removed, ...rest } = w;
+        return rest;
+      }
+      return {
+        ...w,
+        waypoints: waypoints.map((pt) => ({ x: Math.round(pt.x), y: Math.round(pt.y) })),
+      };
+    });
+    set({ wires });
+    persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
+  },
+
+  toggleJunction: (x, y, wireA, wireB) => {
+    const state = get();
+    state.commitHistory();
+    const existingIdx = state.junctions.findIndex(
+      (j) => Math.hypot(j.x - x, j.y - y) < 12
+    );
+    let junctions: WireJunction[];
+    if (existingIdx >= 0) {
+      junctions = state.junctions.filter((_, i) => i !== existingIdx);
+      state.showToast('Đã bỏ chấm nối tại giao điểm (2 dây tách rời).', 'info');
+    } else {
+      const ids = new Set(state.junctions.map((j) => j.id));
+      const id = generateId('junc', ids);
+      junctions = [...state.junctions, { id, x: Math.round(x), y: Math.round(y), wireIds: [wireA, wireB] }];
+      state.showToast('Đã thêm chấm nối điện giữa 2 dây giao nhau.', 'success');
+    }
+    set({
+      junctions,
+      simulationResult: computeInstantSim(state.isSimulating, state.components, state.wires, junctions),
+    });
+    persist(state.projectName, state.components, state.wires, state.blocklyState, junctions);
+  },
+
+  replaceComponent: (id) => {
+    const state = get();
+    state.commitHistory();
+    componentHeat[id] = 0;
+    overloadHeat[id] = 0;
+    const components = state.components.map((c) => {
+      if (c.id !== id) return c;
+      const { burned: _b, burnReason: _r, ...restProps } = c.properties;
+      return {
+        ...c,
+        properties: { ...restProps, burned: false, lockedRotor: false, blown: false, tripped: false },
+      };
+    });
+    set({
+      components,
+      simulationResult: computeInstantSim(state.isSimulating, components, state.wires, state.junctions),
+    });
+    state.showToast('Đã thay linh kiện mới!', 'success');
+    persist(state.projectName, components, state.wires, state.blocklyState, state.junctions);
+  },
+
+  replaceFuse: (id) => {
+    const state = get();
+    state.commitHistory();
+    const components = state.components.map((c) =>
+      c.id === id ? { ...c, properties: { ...c.properties, blown: false, burned: false } } : c
+    );
+    set({
+      components,
+      simulationResult: computeInstantSim(state.isSimulating, components, state.wires, state.junctions),
+    });
+    state.showToast('Đã thay cầu chì mới!', 'success');
+    persist(state.projectName, components, state.wires, state.blocklyState, state.junctions);
+  },
+
+  resetOverloadRelay: (id) => {
+    const state = get();
+    overloadHeat[id] = 0;
+    state.updateComponentProperties(id, { tripped: false }, false);
+    state.showToast('Đã Reset rơ-le nhiệt (đóng lại tiếp điểm 95–96).', 'success');
+  },
+
+  testRccb: (id) => {
+    const state = get();
+    const target = state.components.find((c) => c.id === id);
+    if (!target) return;
+    state.updateComponentProperties(id, { closed: false, tripped: true }, false);
+    state.showToast(`Test RCCB thành công: ${target.properties.label || id} đã nhảy cắt điện!`, 'info');
+  },
+
+  resetScrLatch: (id) => {
+    const state = get();
+    state.updateComponentProperties(id, { latched: false }, false);
+    state.showToast('Đã ngắt chốt (Reset Latch) của SCR.', 'info');
+  },
+
+  groupSelectedComponents: (name) => {
+    const state = get();
+    const ids = state.selectedComponentIds;
+    if (ids.length < 2) {
+      state.showToast('Giữ Shift và chọn ít nhất 2 linh kiện để gom nhóm.', 'info');
+      return null;
+    }
+    state.commitHistory();
+    const groupId = `grp_${Date.now()}`;
+    const groupName = (name ?? '').trim() || `Nhóm ${ids.length} linh kiện`;
+    const idSet = new Set(ids);
+    const components = state.components.map((c) =>
+      idSet.has(c.id) ? { ...c, groupId, groupName } : c
+    );
+    set({
+      components,
+      selectedComponentIds: [ids[0]],
+      selection: { kind: 'component', id: ids[0] },
+    });
+    persist(state.projectName, components, state.wires, state.blocklyState, state.junctions);
+    state.showToast(`Đã gom nhóm "${groupName}"!`, 'success');
+    return groupId;
+  },
+
+  ungroupComponents: (groupId) => {
+    const state = get();
+    state.commitHistory();
+    const components = state.components.map((c) => {
+      if (c.groupId !== groupId) return c;
+      const { groupId: _g, groupName: _n, ...rest } = c;
+      return rest;
+    });
+    set({ components });
+    persist(state.projectName, components, state.wires, state.blocklyState, state.junctions);
+    state.showToast('Đã rã nhóm linh kiện.', 'info');
+  },
+
+  saveGroupTemplate: (groupId, name) => {
+    const state = get();
+    const members = state.components.filter((c) => c.groupId === groupId);
+    if (members.length === 0) return;
+    const memberIds = new Set(members.map((c) => c.id));
+    const minX = Math.min(...members.map((c) => c.x));
+    const minY = Math.min(...members.map((c) => c.y));
+    const relComps = members.map((c) => ({
+      ...c,
+      x: c.x - minX,
+      y: c.y - minY,
+      properties: { ...c.properties },
+    }));
+    const relWires = state.wires
+      .filter((w) => memberIds.has(w.from.componentId) && memberIds.has(w.to.componentId))
+      .map((w) => ({
+        ...w,
+        from: { ...w.from },
+        to: { ...w.to },
+        ...(w.waypoints
+          ? { waypoints: w.waypoints.map((pt) => ({ x: pt.x - minX, y: pt.y - minY })) }
+          : {}),
+      }));
+    const tplName = (name ?? members[0].groupName ?? 'Nhóm đã lưu').trim();
+    const tpl: SavedComponentGroup = {
+      id: `tpl_${Date.now()}`,
+      name: tplName,
+      createdAt: Date.now(),
+      components: relComps,
+      wires: relWires,
+    };
+    const next = [tpl, ...state.savedGroups].slice(0, 30);
+    set({ savedGroups: next });
+    saveSavedGroups(next);
+    state.showToast(`Đã lưu "${tplName}" vào thư viện nhóm!`, 'success');
+  },
+
+  insertGroupTemplate: (templateId, x, y) => {
+    const state = get();
+    const tpl = state.savedGroups.find((g) => g.id === templateId);
+    if (!tpl) return;
+    state.commitHistory();
+    const compIds = new Set(state.components.map((c) => c.id));
+    const wireIds = new Set(state.wires.map((w) => w.id));
+    const idMap: Record<string, string> = {};
+    const newGroupId = `grp_${Date.now()}`;
+    const baseX = snapToGrid(x);
+    const baseY = snapToGrid(y);
+
+    const addedComps: CircuitComponent[] = tpl.components.map((c) => {
+      const def = COMPONENT_DEFS[c.type];
+      const newId = generateId(def?.idPrefix ?? 'c', compIds);
+      compIds.add(newId);
+      idMap[c.id] = newId;
+      return {
+        ...c,
+        id: newId,
+        x: baseX + c.x,
+        y: baseY + c.y,
+        groupId: newGroupId,
+        groupName: tpl.name,
+        properties: { ...c.properties },
+      };
+    });
+
+    const addedWires: Wire[] = tpl.wires
+      .filter((w) => idMap[w.from.componentId] && idMap[w.to.componentId])
+      .map((w) => {
+        const newWid = generateId('wire', wireIds);
+        wireIds.add(newWid);
+        return {
+          ...w,
+          id: newWid,
+          from: { componentId: idMap[w.from.componentId], pin: w.from.pin },
+          to: { componentId: idMap[w.to.componentId], pin: w.to.pin },
+          ...(w.waypoints
+            ? { waypoints: w.waypoints.map((pt) => ({ x: baseX + pt.x, y: baseY + pt.y })) }
+            : {}),
+        };
+      });
+
+    const components = [...state.components, ...addedComps];
+    const wires = [...state.wires, ...addedWires];
+    set({
+      components,
+      wires,
+      selectedComponentIds: addedComps.map((c) => c.id),
+      selection: addedComps[0] ? { kind: 'component', id: addedComps[0].id } : null,
+      selectionSource: 'palette',
+      simulationResult: computeInstantSim(state.isSimulating, components, wires, state.junctions),
+    });
+    persist(state.projectName, components, wires, state.blocklyState, state.junctions);
+    state.showToast(`Đã chèn nhóm "${tpl.name}"!`, 'success');
+  },
+
+  deleteGroupTemplate: (templateId) => {
+    const state = get();
+    const next = state.savedGroups.filter((g) => g.id !== templateId);
+    set({ savedGroups: next });
+    saveSavedGroups(next);
+    state.showToast('Đã xóa nhóm khỏi thư viện.', 'info');
+  },
+
+  importGroupTemplate: (rawJson) => {
+    const state = get();
+    const parsed = parseGroupJson(rawJson);
+    if (!parsed) {
+      state.showToast('Tệp nhóm JSON không hợp lệ.', 'error');
+      return false;
+    }
+    const tpl: SavedComponentGroup = { ...parsed, id: `tpl_${Date.now()}` };
+    const next = [tpl, ...state.savedGroups].slice(0, 30);
+    set({ savedGroups: next });
+    saveSavedGroups(next);
+    state.showToast(`Đã nhập nhóm "${tpl.name}" vào thư viện!`, 'success');
+    return true;
+  },
+
+  replaceWire: (id) => {
+    const state = get();
+    state.commitHistory();
+    wireHeat[id] = 0;
+    const wires = state.wires.map((w) => {
+      if (w.id !== id) return w;
+      const { burned: _b, burnReason: _r, ...rest } = w;
+      return { ...rest, burned: false };
+    });
+    set({
+      wires,
+      simulationResult: computeInstantSim(state.isSimulating, state.components, wires, state.junctions),
+    });
+    state.showToast('Đã thay dây dẫn mới!', 'success');
+    persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
+  },
+
+  deleteWire: (id) => {
+    const state = get();
+    state.commitHistory();
+    const wires = state.wires.filter((w) => w.id !== id);
+    const junctions = state.junctions
+      .map((j) => ({ ...j, wireIds: j.wireIds.filter((wid) => wid !== id) }))
+      .filter((j) => j.wireIds.length >= 2);
+    delete wireHeat[id];
+    set({
+      wires,
+      junctions,
+      selection: null,
+      simulationResult: computeInstantSim(state.isSimulating, state.components, wires, junctions),
+    });
+    persist(state.projectName, state.components, wires, state.blocklyState, junctions);
+  },
+
+  startSimulation: () => {
+    const { components, wires, junctions, blocklyState } = get();
+    resetTransientRuntime(components, blocklyState);
+    // Initial tick runs onStart + first forever statement immediately so outputs respond on click!
+    for (const runner of Object.values(mcuRunners)) {
+      runner.step(0, 0);
+    }
+    const mcuStates = getMcuStatesSnapshot();
+    let nextComponents = components;
+    let result = solveCircuit(nextComponents, wires, {
+      dt: DEFAULT_TRANSIENT_DT,
+      transient: { capacitorVoltages, mcuStates },
+      junctions,
+      timerActiveIds,
+      oscPhaseHighIds: getOscPhaseHighSnapshot(nextComponents),
+    });
+    let alertToast: string | null = null;
+    let stateMutated = false;
+
+    if (result.trippedCbIds.length > 0) {
+      const tripSet = new Set(result.trippedCbIds);
+      nextComponents = nextComponents.map((c) =>
+        tripSet.has(c.id) ? { ...c, properties: { ...c.properties, closed: false, tripped: true } } : c
+      );
+      alertToast = 'CB / RCCB đã tự nhảy (Trip) do quá dòng, ngắn mạch hoặc dòng rò!';
+      stateMutated = true;
+    }
+    if (result.blownFuseIds && result.blownFuseIds.length > 0) {
+      const blownSet = new Set(result.blownFuseIds);
+      nextComponents = nextComponents.map((c) =>
+        blownSet.has(c.id) ? { ...c, properties: { ...c.properties, blown: true } } : c
+      );
+      alertToast = alertToast ?? 'Cầu chì đã ĐỨT do quá dòng định danh!';
+      stateMutated = true;
+    }
+    if (stateMutated) {
+      result = solveCircuit(nextComponents, wires, {
+        dt: DEFAULT_TRANSIENT_DT,
+        transient: { capacitorVoltages, mcuStates },
+        junctions,
+        timerActiveIds,
+        oscPhaseHighIds: getOscPhaseHighSnapshot(nextComponents),
+      });
+    }
+    capacitorVoltages = { ...result.nextCapacitorVoltages };
+    set({
+      components: nextComponents,
+      isSimulating: true,
+      simulationResult: result,
+      mcuPinSnapshot: mcuStates,
+      pendingWireFrom: null,
+      ...(alertToast ? { toastMessage: { text: alertToast, tone: 'error' as const } } : {}),
+    });
+  },
+
+  stopSimulation: () => {
+    capacitorVoltages = {};
+    mcuRunners = {};
+    componentHeat = {};
+    wireHeat = {};
+    timerAccum = {};
+    timerActiveIds = {};
+    overloadHeat = {};
+    simTimeSec = 0;
+    set({
+      isSimulating: false,
+      simulationResult: null,
+      mcuPinSnapshot: {},
+    });
+  },
+
+  toggleSimulation: () => {
+    if (get().isSimulating) get().stopSimulation();
+    else get().startSimulation();
+  },
+
+  stepSimulation: (dt = DEFAULT_TRANSIENT_DT) => {
+    const { isSimulating, components, wires, junctions, simulationResult, projectName, blocklyState } = get();
+    if (!isSimulating) return;
+
+    const prevOsc = getOscPhaseHighSnapshot(components);
+    simTimeSec += dt;
+    const nextOsc = getOscPhaseHighSnapshot(components);
+
+    const hasCaps = components.some((c) => c.type === 'capacitor');
+    const hasMcu = components.some((c) => c.type === 'mcu');
+    const hasTimer = components.some((c) => c.type === 'timer_relay');
+    const hasOverload = components.some((c) => c.type === 'overload_relay' && !c.properties.tripped);
+    const has555 = components.some((c) => c.type === 'ic_555');
+    const hasScrUnlatched = components.some((c) => c.type === 'scr' && !c.properties.latched);
+    const hasOverheatedComp = simulationResult
+      ? Object.values(simulationResult.components).some((c) => c.thermalState === 'overheated')
+      : false;
+    const hasOverheatedWire = simulationResult
+      ? Object.values(simulationResult.wires).some((w) => w.thermalState === 'overheated')
+      : false;
+
+    const oscChanged =
+      has555 && Object.keys(nextOsc).some((id) => Boolean(prevOsc[id]) !== Boolean(nextOsc[id]));
+
+    if (
+      !hasCaps &&
+      !hasMcu &&
+      !hasTimer &&
+      !hasOverload &&
+      !oscChanged &&
+      !hasScrUnlatched &&
+      !hasOverheatedComp &&
+      !hasOverheatedWire
+    ) {
+      return;
+    }
+
+    let mcuChanged = false;
+    for (const c of components) {
+      if (c.type === 'mcu' && mcuRunners[c.id]) {
+        const a0 = simulationResult?.components[c.id]?.analogReadA0 ?? 0;
+        if (mcuRunners[c.id].step(dt, a0)) {
+          mcuChanged = true;
+        }
+      }
+    }
+
+    let dynamicChanged = oscChanged;
+    let newlyBurnedToast: string | null = null;
+    let nextComponents = components;
+    let nextWires = wires;
+    let thermalChanged = false;
+
+    // Đếm trễ ON-Delay cho Timer Relay
+    if (hasTimer && simulationResult) {
+      for (const c of components) {
+        if (c.type !== 'timer_relay') continue;
+        const energized = Boolean(simulationResult.components[c.id]?.coilEnergized);
+        const delay = Math.max(0.2, c.properties.delaySeconds ?? 2);
+        if (energized) {
+          timerAccum[c.id] = (timerAccum[c.id] ?? 0) + dt;
+          if (!timerActiveIds[c.id] && timerAccum[c.id] >= delay) {
+            timerActiveIds[c.id] = true;
+            dynamicChanged = true;
+          }
+        } else {
+          if (timerActiveIds[c.id]) {
+            timerActiveIds[c.id] = false;
+            dynamicChanged = true;
+          }
+          timerAccum[c.id] = 0;
+        }
+      }
+    }
+
+    // Chốt dẫn tự giữ SCR khi đã có xung kích Gate
+    if (hasScrUnlatched && simulationResult) {
+      for (const c of components) {
+        if (c.type === 'scr' && !c.properties.latched && simulationResult.components[c.id]?.status === 'on') {
+          nextComponents = nextComponents.map((item) =>
+            item.id === c.id ? { ...item, properties: { ...item.properties, latched: true } } : item
+          );
+          dynamicChanged = true;
+        }
+      }
+    }
+
+    // Tích lũy nhiệt bảo vệ Rơ-le nhiệt (Overload Relay)
+    if (hasOverload && simulationResult) {
+      for (const c of components) {
+        if (c.type !== 'overload_relay' || c.properties.tripped) continue;
+        const iNow = Math.abs(simulationResult.components[c.id]?.current ?? 0);
+        const tripI = c.properties.tripCurrent ?? 4;
+        if (iNow > tripI * 1.05) {
+          overloadHeat[c.id] = (overloadHeat[c.id] ?? 0) + dt;
+          if (overloadHeat[c.id] >= 1.5) {
+            nextComponents = nextComponents.map((item) =>
+              item.id === c.id ? { ...item, properties: { ...item.properties, tripped: true } } : item
+            );
+            overloadHeat[c.id] = 0;
+            thermalChanged = true;
+            newlyBurnedToast = `Rơ-le nhiệt ${c.properties.label || c.id} đã nhảy (mở 95–96) do quá tải!`;
+          }
+        } else if ((overloadHeat[c.id] ?? 0) > 0) {
+          overloadHeat[c.id] = Math.max(0, overloadHeat[c.id] - dt * 0.5);
+        }
+      }
+    }
+
+    if (simulationResult) {
+      for (const c of components) {
+        if (c.properties.burned) continue;
+        const r = simulationResult.components[c.id];
+        if (r?.thermalState === 'overheated') {
+          const speed = Math.min(3.5, Math.max(0.8, (r.powerRatio ?? 1.5) - 0.3));
+          componentHeat[c.id] = (componentHeat[c.id] ?? 0) + dt * speed;
+          if (componentHeat[c.id] >= 1.2) {
+            const reason = r.burnReason ?? 'Quá tải công suất kéo dài gây cháy linh kiện';
+            nextComponents = nextComponents.map((item) =>
+              item.id === c.id
+                ? { ...item, properties: { ...item.properties, burned: true, burnReason: reason } }
+                : item
+            );
+            componentHeat[c.id] = 0;
+            thermalChanged = true;
+            newlyBurnedToast = newlyBurnedToast ?? reason;
+          }
+        } else if ((componentHeat[c.id] ?? 0) > 0) {
+          componentHeat[c.id] = Math.max(0, componentHeat[c.id] - dt * 0.5);
+        }
+      }
+
+      for (const w of wires) {
+        if (w.burned) continue;
+        const wr = simulationResult.wires[w.id];
+        if (wr?.thermalState === 'overheated') {
+          const speed = Math.min(4.0, Math.max(0.9, (wr.loadRatio ?? 1.5) - 0.2));
+          wireHeat[w.id] = (wireHeat[w.id] ?? 0) + dt * speed;
+          if (wireHeat[w.id] >= 1.0) {
+            const reason = `Dây ${wr.gaugeMm2 ?? 1.5} mm² cháy đứt do quá dòng (${Math.abs(wr.current).toFixed(2)}A / ${wr.ampacity}A)!`;
+            nextWires = nextWires.map((item) =>
+              item.id === w.id ? { ...item, burned: true, burnReason: reason } : item
+            );
+            wireHeat[w.id] = 0;
+            thermalChanged = true;
+            newlyBurnedToast = newlyBurnedToast ?? reason;
+          }
+        } else if ((wireHeat[w.id] ?? 0) > 0) {
+          wireHeat[w.id] = Math.max(0, wireHeat[w.id] - dt * 0.5);
+        }
+      }
+    }
+
+    if (!hasCaps && !mcuChanged && !thermalChanged && !dynamicChanged) return;
+
+    const mcuStates = getMcuStatesSnapshot();
+    let result = solveCircuit(nextComponents, nextWires, {
+      dt,
+      transient: { capacitorVoltages, mcuStates },
+      junctions,
+      timerActiveIds,
+      oscPhaseHighIds: nextOsc,
+    });
+    let trippedToast: string | null = null;
+    let postChanged = false;
+    if (result.trippedCbIds.length > 0) {
+      const tripSet = new Set(result.trippedCbIds);
+      nextComponents = nextComponents.map((c) =>
+        tripSet.has(c.id) ? { ...c, properties: { ...c.properties, closed: false, tripped: true } } : c
+      );
+      trippedToast = 'CB / RCCB đã tự nhảy (Trip) do quá dòng, ngắn mạch hoặc dòng rò!';
+      postChanged = true;
+    }
+    if (result.blownFuseIds && result.blownFuseIds.length > 0) {
+      const blownSet = new Set(result.blownFuseIds);
+      nextComponents = nextComponents.map((c) =>
+        blownSet.has(c.id) ? { ...c, properties: { ...c.properties, blown: true } } : c
+      );
+      trippedToast = trippedToast ?? 'Cầu chì đã ĐỨT do quá dòng định danh!';
+      postChanged = true;
+    }
+    if (postChanged) {
+      result = solveCircuit(nextComponents, nextWires, {
+        dt,
+        transient: { capacitorVoltages, mcuStates },
+        junctions,
+        timerActiveIds,
+        oscPhaseHighIds: nextOsc,
+      });
+    }
+    capacitorVoltages = { ...result.nextCapacitorVoltages };
+    if (thermalChanged) {
+      persist(projectName, nextComponents, nextWires, blocklyState, junctions);
+    }
+    const toastText = trippedToast ?? newlyBurnedToast;
+    set({
+      components: nextComponents,
+      wires: nextWires,
+      simulationResult: result,
+      mcuPinSnapshot: mcuStates,
+      ...(toastText ? { toastMessage: { text: toastText, tone: 'error' as const } } : {}),
+    });
+  },
+
+  loadProject: (project) => {
+    const state = get();
+    state.commitHistory();
+    const nextBlockly = project.blocklyState ?? state.blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE;
+    const nextJunctions = (project.junctions ?? []).map((j) => ({ ...j, wireIds: [...j.wireIds] }));
+    if (state.isSimulating) {
+      resetTransientRuntime(project.components, nextBlockly);
+      for (const runner of Object.values(mcuRunners)) runner.step(0, 0);
+    }
+    const mcuStates = getMcuStatesSnapshot();
+    const nextSim = state.isSimulating
+      ? solveCircuit(project.components, project.wires, {
+          dt: DEFAULT_TRANSIENT_DT,
+          transient: { capacitorVoltages, mcuStates },
+          junctions: nextJunctions,
+        })
+      : null;
+    if (nextSim) capacitorVoltages = { ...nextSim.nextCapacitorVoltages };
+    set({
+      projectName: project.project_name,
+      components: project.components.map((c) => ({ ...c, properties: { ...c.properties } })),
+      wires: project.wires.map((w) => ({ ...w, from: { ...w.from }, to: { ...w.to } })),
+      junctions: nextJunctions,
+      blocklyState: nextBlockly,
+      selection: null,
+      pendingWireFrom: null,
+      simulationResult: nextSim,
+      mcuPinSnapshot: mcuStates,
+    });
+    persist(project.project_name, project.components, project.wires, nextBlockly, nextJunctions);
+  },
+
+  clearAll: () => {
+    const state = get();
+    state.commitHistory();
+    capacitorVoltages = {};
+    mcuRunners = {};
+    componentHeat = {};
+    wireHeat = {};
+    set({
+      components: [],
+      wires: [],
+      junctions: [],
+      selection: null,
+      pendingWireFrom: null,
+      mcuPinSnapshot: {},
+      simulationResult: state.isSimulating ? solveCircuit([], []) : null,
+    });
+    persist(state.projectName, [], [], state.blocklyState, []);
+  },
+
+  getProjectSnapshot: () => {
+    const { projectName, components, wires, junctions, blocklyState } = get();
+    return {
+      project_name: projectName,
+      version: '1.0',
+      components,
+      wires,
+      junctions,
+      blocklyState,
+    };
+  },
+}));

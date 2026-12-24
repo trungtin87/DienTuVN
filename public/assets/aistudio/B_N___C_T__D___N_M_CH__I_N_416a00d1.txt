@@ -1,0 +1,121 @@
+## BẢN ĐẶC TẢ DỰ ÁN: TINKER-LITE (WEB PWA MÔ PHỎNG MẠCH ĐIỆN & CODE)
+
+### 1. Mục tiêu & Triết lý thiết kế
+
+* **Tên gợi ý:** *Mạch Ký* / *Điện Ký* / *TinkerLite* (hoặc tên Hán-Việt 2 âm tiết tùy bạn chọn).
+* **Mục tiêu:** Ứng dụng web học tập miễn phí, giúp người mới bắt đầu kéo thả linh kiện điện tử cơ bản, nối dây và chạy mô phỏng nguyên lý hoạt động ngay trên trình duyệt.
+* **Ràng buộc kiến trúc (Zero-Server):**
+* **100% Client-side:** Mọi tính toán mô phỏng chạy ngay trên trình duyệt.
+* **Hosting:** Triển khai dạng tĩnh (Static Site) trên **GitHub Pages**.
+* **PWA (Progressive Web App):** Hoạt động offline hoàn toàn sau lần tải đầu tiên thông qua Service Worker (`vite-plugin-pwa`).
+* **Dữ liệu cục bộ:** Lưu dự án bằng `IndexedDB` hoặc `localStorage`. Hỗ trợ xuất/nhập file dự án định dạng `.json` để chia sẻ hoặc sao lưu (ví dụ: qua Google Drive cá nhân).
+
+
+
+### 2. Tech Stack đề xuất (Nhẹ, Dễ bảo trì)
+
+* **Core:** Vite + React + TypeScript.
+* **Styling:** Tailwind CSS (giao diện tối giản, góc cạnh rõ ràng, hỗ trợ Dark/Light mode).
+* **Vẽ mạch & Kéo thả (Canvas 2D):** Sử dụng **SVG thuần** kết hợp thư viện quản lý state (như `zustand`) để dễ bắt sự kiện click/kéo chân linh kiện (pin), zoom/pan mượt mà và cực kỳ nhẹ (không cần cài thư viện nặng).
+* **Biểu tượng linh kiện:** Thiết kế dưới dạng các file/component SVG đơn sắc hoặc phẳng (clean vector) để hiển thị sắc nét ở mọi mức zoom.
+* **Lập trình khối (Tùy chọn mở rộng):** Google Blockly (`blockly`).
+
+### 3. Kiến trúc Dữ liệu (JSON Schema)
+
+Toàn bộ trạng thái một mạch điện được lưu trữ bằng một file JSON duy nhất, dễ đọc và dễ debug:
+
+```json
+{
+  "project_name": "mach_den_led_co_ban",
+  "version": "1.0",
+  "components": [
+    {
+      "id": "bat_1",
+      "type": "battery_9v",
+      "x": 100,
+      "y": 200,
+      "rotation": 0,
+      "properties": { "voltage": 9 }
+    },
+    {
+      "id": "res_1",
+      "type": "resistor",
+      "x": 250,
+      "y": 150,
+      "rotation": 0,
+      "properties": { "resistance": 330 }
+    },
+    {
+      "id": "led_1",
+      "type": "led",
+      "x": 400,
+      "y": 200,
+      "rotation": 0,
+      "properties": { "color": "red", "forwardVoltage": 2.0, "maxCurrent": 0.02 }
+    }
+  ],
+  "wires": [
+    {
+      "id": "wire_1",
+      "from": { "componentId": "bat_1", "pin": "pos" },
+      "to": { "componentId": "res_1", "pin": "p1" },
+      "color": "#ef4444"
+    }
+  ]
+}
+
+```
+
+### 4. Danh mục Linh kiện MVP (Giai đoạn 1)
+
+Chỉ tập trung 6 linh kiện cốt lõi đủ để làm 90% bài học vỡ lòng:
+
+1. **Nguồn điện (`battery_9v` / `battery_aa`):** Cung cấp điện áp cố định (3V, 5V, 9V). Gồm 2 chân: `pos` (+), `neg` (-).
+2. **Điện trở (`resistor`):** Chỉnh được trị số ($\Omega, k\Omega$). Tự động đổi vạch màu theo trị số (nếu muốn làm đẹp).
+3. **Đèn LED (`led`):** Chỉnh được màu (Đỏ, Xanh lá, Xanh dương, Vàng). Sáng lên khi có dòng điện thuận chạy qua đủ ngưỡng ($V_f \approx 2V$). Hiển thị cảnh báo/cháy nếu dòng vượt quá giới hạn an toàn ($> 30mA$).
+4. **Công tắc / Nút nhấn (`switch` / `push_button`):** Cho phép click trực tiếp lên linh kiện khi đang chạy mô phỏng để đóng/ngắt mạch.
+5. **Biến trở (`potentiometer`):** Cho phép kéo thanh trượt để thay đổi điện trở theo thời gian thực.
+6. **Đồng hồ vạn năng mini (`multimeter` - Giai đoạn 1.5):** Hiển thị giá trị Điện áp (V) hoặc Dòng điện (mA) tại điểm đo.
+
+### 5. Lõi Mô phỏng Mạch điện (Circuit Solver Engine)
+
+Không cần nhúng SPICE cồng kềnh vào ngay bản đầu tiên. Với mạch DC đơn giản, ta dùng **Bộ giải Phân tích Nút (Modified Nodal Analysis - MNA)** viết bằng TypeScript thuần:
+
+* **Bước 1 (Graph Building):** Quét tất cả `wires` và `components` để gộp các chân nối với nhau thành các **Node (Nút)**.
+* **Bước 2 (Matrix / Equation Solving):** Áp dụng Định luật Kirchhoff về dòng điện (KCL) và Định luật Ohm ($I = \frac{U}{R}$) để thiết lập hệ phương trình tuyến tính $A \cdot x = b$.
+* **Bước 3 (Simulation Loop):** Khi người dùng bấm **Bắt đầu mô phỏng (Start Simulation)**:
+* Giải hệ phương trình bằng phép khử Gauss (Gaussian Elimination) để tìm điện áp tại mọi nút.
+* Tính dòng điện qua từng nhánh linh kiện.
+* Cập nhật giao diện: Đổi độ sáng/hiệu ứng phát sáng cho LED theo cường độ dòng điện, hiện icon "khói/cảnh báo" nếu LED quá dòng, và hiển thị chấm sáng chuyển động dọc theo dây dẫn biểu thị chiều dòng điện.
+
+
+
+### 6. Cấu trúc Giao diện (UI Layout)
+
+Thiết kế 3 khu vực kinh điển, tối ưu cho cả màn hình máy tính và máy tính bảng:
+
+* **Thanh công cụ trên (Top Bar):** Tên dự án, Nút `Bắt đầu / Dừng mô phỏng`, Nút `Undo / Redo`, `Xuất JSON / Nhập JSON`, `Xóa tất cả`.
+* **Vùng làm việc chính (Center Canvas):** Lưới tọa độ (Grid) hỗ trợ kéo-thả linh kiện, tự động bắt dính vào lưới (snap-to-grid), kéo từ chân này sang chân kia để nối dây.
+* **Bảng linh kiện (Right/Bottom Panel):** Danh sách các linh kiện để kéo ra Canvas. Khi click chọn 1 linh kiện trên Canvas, bảng này hiện **Thuộc tính (Inspector)** để chỉnh trị số (ví dụ: đổi điện trở từ 100$\Omega$ lên 1k$\Omega$, đổi màu dây).
+
+### 7. Cấu trúc Thư mục Dự án (Đề xuất cho AI)
+
+```text
+src/
+├── components/
+│   ├── canvas/         # Canvas SVG, Grid, WireRenderer
+│   ├── parts/          # SVG component cho từng linh kiện (Led, Resistor...)
+│   ├── ui/             # Toolbar, Sidebar, PropertyInspector
+├── engine/
+│   ├── solver.ts       # Lõi tính toán MNA & Gaussian Elimination
+│   ├── graph.ts        # Gom nhóm Node từ danh sách dây nối
+│   └── types.ts        # Định nghĩa interface cho Component, Wire, Pin
+├── store/
+│   └── useCircuitStore.ts # Quản lý state bằng Zustand (Undo/Redo, Add/Move)
+├── utils/
+│   └── storage.ts      # Đọc/ghi localStorage & Import/Export JSON
+└── App.tsx
+
+```
+
+---

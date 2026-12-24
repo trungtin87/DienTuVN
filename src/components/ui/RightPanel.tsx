@@ -1,0 +1,2806 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Code2,
+  Copy,
+  Download,
+  Info,
+  Layers,
+  Maximize2,
+  RefreshCw,
+  RotateCw,
+  Save,
+  ShieldAlert,
+  Trash2,
+  Unlink,
+  Upload,
+  Volume2,
+  VolumeX,
+  Waypoints,
+} from 'lucide-react';
+import {
+  COMPONENT_DEFS,
+  formatCapacitance,
+  formatCurrent,
+  formatResistance,
+  formatVoltage,
+  getLdrResistance,
+  getResistorColorBands,
+  LED_COLOR_MAP,
+  PALETTE_GROUPS,
+  WIRE_COLORS,
+} from '../../engine/componentMeta';
+import {
+  computeMotorSpecs,
+  DEFAULT_WIRE_GAUGE,
+  FUSE_CURRENT_OPTIONS,
+  getDefaultRatedPower,
+  getNtcResistance,
+  getWireAmpacity,
+  RESISTOR_POWER_OPTIONS,
+  SMD_SUPPORTED_TYPES,
+  WIRE_GAUGE_OPTIONS,
+  ZENER_VOLTAGE_OPTIONS,
+} from '../../engine/physics';
+import { CIRCUIT_PRESETS } from '../../engine/presets';
+import type {
+  ComponentType,
+  LedColor,
+  McuDigitalPin,
+  MotorPoles,
+  MountStyle,
+  WireGauge,
+  WirelessProtocol,
+} from '../../engine/types';
+import { useCircuitStore } from '../../store/useCircuitStore';
+import { exportGroupToFile } from '../../utils/storage';
+import { ExtraMiniPartIcon } from '../parts/ExtraPartSymbol';
+import { SignalScope } from './SignalScope';
+
+const STATUS_LABELS: Record<string, { text: string; className: string }> = {
+  on: { text: 'Đang sáng / Dẫn', className: 'text-emerald-700 dark:text-emerald-400' },
+  off: { text: 'Đang tắt / Ngắt', className: 'text-slate-500 dark:text-slate-400' },
+  open: { text: 'Mạch hở', className: 'text-slate-500 dark:text-slate-400' },
+  closed: { text: 'Đóng mạch', className: 'text-emerald-700 dark:text-emerald-400' },
+  ok: { text: 'Hoạt động bình thường', className: 'text-sky-700 dark:text-sky-400' },
+  reverse_biased: { text: 'Phân cực ngược', className: 'text-amber-700 dark:text-amber-400' },
+  overcurrent: { text: 'Quá dòng / nguy cơ cháy', className: 'text-red-700 dark:text-red-400' },
+  short_circuit: { text: 'Ngắn mạch nguy hiểm', className: 'text-red-700 dark:text-red-400' },
+  floating: { text: 'Chưa nối kín mạch', className: 'text-slate-500 dark:text-slate-400' },
+  cutoff: { text: 'Ngắt (Cutoff)', className: 'text-slate-500 dark:text-slate-400' },
+  active: { text: 'Khuếch đại (Active)', className: 'text-sky-700 dark:text-sky-400' },
+  saturated: { text: 'Bão hòa (ON)', className: 'text-emerald-700 dark:text-emerald-400' },
+  charging: { text: 'Đang nạp điện', className: 'text-sky-700 dark:text-sky-400' },
+  discharging: { text: 'Đang xả điện', className: 'text-amber-700 dark:text-amber-400' },
+  high: { text: 'Mức CAO (5V)', className: 'text-emerald-700 dark:text-emerald-400' },
+  low: { text: 'Mức THẤP (0V)', className: 'text-slate-500 dark:text-slate-400' },
+  tripped: { text: 'CB ĐÃ NHẢY (Trip)', className: 'text-red-700 dark:text-red-400' },
+  energized: { text: 'Đã cấp điện (HÚT)', className: 'text-emerald-700 dark:text-emerald-400' },
+  running: { text: 'Đang quay / Chạy', className: 'text-emerald-700 dark:text-emerald-400' },
+  phase_loss: { text: 'Cảnh báo MẤT PHA', className: 'text-amber-700 dark:text-amber-400' },
+  transmitting: { text: 'Đang phát sóng', className: 'text-sky-700 dark:text-sky-400' },
+  receiving: { text: 'Đã nhận & giải mã', className: 'text-emerald-700 dark:text-emerald-400' },
+  overheated: { text: 'Quá nhiệt / Quá công suất!', className: 'text-orange-700 dark:text-orange-400' },
+  burned: { text: 'Đã cháy / Hở mạch', className: 'text-red-700 dark:text-red-400' },
+};
+
+const MiniPartIcon: React.FC<{ type: ComponentType }> = ({ type }) => {
+  switch (type) {
+    case 'battery_9v':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="10" y="11" width="20" height="23" rx="3" className="fill-slate-800 stroke-slate-600" strokeWidth="1.5" />
+          <rect x="11" y="12" width="18" height="7" rx="2" fill="#d97706" />
+          <line x1="15" y1="6" x2="15" y2="11" stroke="#64748b" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="25" y1="6" x2="25" y2="11" stroke="#64748b" strokeWidth="2.5" strokeLinecap="round" />
+          <text x="20" y="29" textAnchor="middle" fill="#fff" fontSize="8" fontWeight="700">9V</text>
+        </svg>
+      );
+    case 'battery_aa':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="3" y1="20" x2="9" y2="20" stroke="#64748b" strokeWidth="2.5" />
+          <line x1="31" y1="20" x2="37" y2="20" stroke="#64748b" strokeWidth="2.5" />
+          <rect x="8" y="12" width="23" height="16" rx="3" className="fill-slate-800 stroke-slate-600" strokeWidth="1.5" />
+          <rect x="23" y="13" width="7" height="14" rx="2" fill="#0284c7" />
+        </svg>
+      );
+    case 'resistor':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="3" y1="20" x2="9" y2="20" stroke="#64748b" strokeWidth="2.5" />
+          <line x1="31" y1="20" x2="37" y2="20" stroke="#64748b" strokeWidth="2.5" />
+          <rect x="9" y="13" width="22" height="14" rx="5" fill="#e7d3ad" stroke="#927a52" strokeWidth="1.5" />
+          <rect x="13" y="14" width="2.5" height="12" fill="#ea580c" />
+          <rect x="18" y="14" width="2.5" height="12" fill="#ea580c" />
+          <rect x="23" y="14" width="2.5" height="12" fill="#78350f" />
+        </svg>
+      );
+    case 'ldr':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="3" y1="20" x2="10" y2="20" stroke="#64748b" strokeWidth="2.5" />
+          <line x1="30" y1="20" x2="37" y2="20" stroke="#64748b" strokeWidth="2.5" />
+          <circle cx="20" cy="20" r="10" fill="#fef3c7" stroke="#d97706" strokeWidth="1.5" />
+          <path d="M13 20l4-4 3 8 4-8 3 4" fill="none" stroke="#b45309" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'capacitor':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="15" y1="26" x2="15" y2="35" stroke="#64748b" strokeWidth="2.5" />
+          <line x1="25" y1="26" x2="25" y2="35" stroke="#64748b" strokeWidth="2.5" />
+          <rect x="10" y="7" width="20" height="20" rx="3" fill="#0c4a6e" stroke="#0369a1" strokeWidth="1.5" />
+          <rect x="24" y="8" width="5" height="18" rx="1" fill="#e2e8f0" />
+        </svg>
+      );
+    case 'diode':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="3" y1="20" x2="10" y2="20" stroke="#64748b" strokeWidth="2.5" />
+          <line x1="30" y1="20" x2="37" y2="20" stroke="#64748b" strokeWidth="2.5" />
+          <rect x="10" y="13" width="20" height="14" rx="2" fill="#0f172a" stroke="#475569" strokeWidth="1.5" />
+          <rect x="23" y="13.5" width="4" height="13" fill="#e2e8f0" />
+        </svg>
+      );
+    case 'npn':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="13" y1="25" x2="13" y2="34" stroke="#64748b" strokeWidth="2" />
+          <line x1="20" y1="25" x2="20" y2="34" stroke="#64748b" strokeWidth="2" />
+          <line x1="27" y1="25" x2="27" y2="34" stroke="#64748b" strokeWidth="2" />
+          <path d="M10 26V16a10 9 0 0 1 20 0v10z" fill="#0f172a" stroke="#475569" strokeWidth="1.5" />
+        </svg>
+      );
+    case 'led':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="15" y1="24" x2="15" y2="34" stroke="#64748b" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="25" y1="24" x2="25" y2="34" stroke="#64748b" strokeWidth="2.5" strokeLinecap="round" />
+          <path d="M12 24V15a8 8 0 0 1 16 0v9z" fill="#ef4444" fillOpacity="0.85" stroke="#dc2626" strokeWidth="1.5" />
+          <rect x="10" y="22" width="20" height="4" rx="1.5" fill="#dc2626" />
+        </svg>
+      );
+    case 'switch':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="3" y1="22" x2="12" y2="22" stroke="#64748b" strokeWidth="2.5" />
+          <line x1="28" y1="22" x2="37" y2="22" stroke="#64748b" strokeWidth="2.5" />
+          <circle cx="12" cy="22" r="3" className="fill-slate-700 dark:fill-slate-300" />
+          <circle cx="28" cy="22" r="3" className="fill-slate-700 dark:fill-slate-300" />
+          <line x1="12" y1="22" x2="26" y2="12" stroke="#059669" strokeWidth="3" strokeLinecap="round" />
+        </svg>
+      );
+    case 'push_button':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="3" y1="20" x2="9" y2="20" stroke="#64748b" strokeWidth="2.5" />
+          <line x1="31" y1="20" x2="37" y2="20" stroke="#64748b" strokeWidth="2.5" />
+          <rect x="9" y="9" width="22" height="22" rx="4" className="fill-slate-200 stroke-slate-400" strokeWidth="1.5" />
+          <circle cx="20" cy="20" r="6" fill="#ef4444" />
+        </svg>
+      );
+    case 'potentiometer':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="12" y1="27" x2="12" y2="34" stroke="#64748b" strokeWidth="2" />
+          <line x1="20" y1="27" x2="20" y2="34" stroke="#64748b" strokeWidth="2" />
+          <line x1="28" y1="27" x2="28" y2="34" stroke="#64748b" strokeWidth="2" />
+          <rect x="8" y="8" width="24" height="19" rx="4" fill="#0c4a6e" stroke="#0369a1" strokeWidth="1.5" />
+          <circle cx="20" cy="17" r="6" fill="#e2e8f0" />
+          <line x1="20" y1="17" x2="24" y2="13" stroke="#0284c7" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'logic_and':
+    case 'logic_or':
+    case 'logic_not': {
+      const txt = type === 'logic_and' ? '&' : type === 'logic_or' ? '≥1' : '!1';
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="8" y="10" width="24" height="20" rx="4" fill="#0f172a" stroke="#475569" strokeWidth="1.5" />
+          <text x="20" y="24" textAnchor="middle" fill="#34d399" fontSize="11" fontWeight="700" fontFamily="monospace">
+            {txt}
+          </text>
+        </svg>
+      );
+    }
+    case 'mcu':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="8" y="5" width="24" height="30" rx="4" fill="#115e59" stroke="#0d9488" strokeWidth="1.5" />
+          <rect x="14" y="12" width="12" height="15" rx="2" fill="#0f172a" />
+          <circle cx="20" cy="8.5" r="1.5" fill="#34d399" />
+        </svg>
+      );
+    case 'breadboard':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="6" y="7" width="28" height="26" rx="3" fill="#e2e8f0" stroke="#94a3b8" strokeWidth="1.5" />
+          <line x1="8" y1="11" x2="32" y2="11" stroke="#dc2626" strokeWidth="1.2" />
+          <line x1="8" y1="29" x2="32" y2="29" stroke="#2563eb" strokeWidth="1.2" />
+          <line x1="6" y1="20" x2="34" y2="20" stroke="#94a3b8" strokeWidth="2" />
+        </svg>
+      );
+    case 'multimeter':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="9" y="5" width="22" height="28" rx="4" fill="#fbbf24" stroke="#d97706" strokeWidth="1.5" />
+          <rect x="12" y="9" width="16" height="9" rx="1.5" fill="#cbd5c0" />
+          <circle cx="20" cy="24" r="5" fill="#1e293b" />
+          <line x1="15" y1="33" x2="15" y2="38" stroke="#ef4444" strokeWidth="2" />
+          <line x1="25" y1="33" x2="25" y2="38" stroke="#334155" strokeWidth="2" />
+        </svg>
+      );
+    case 'led_rgb':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="11" y1="24" x2="11" y2="34" stroke="#ef4444" strokeWidth="2" />
+          <line x1="17" y1="24" x2="17" y2="34" stroke="#475569" strokeWidth="2" />
+          <line x1="23" y1="24" x2="23" y2="34" stroke="#10b981" strokeWidth="2" />
+          <line x1="29" y1="24" x2="29" y2="34" stroke="#3b82f6" strokeWidth="2" />
+          <path d="M11 23V15a9 9 0 0 1 18 0v8z" fill="#a855f7" fillOpacity="0.85" stroke="#7e22ce" strokeWidth="1.4" />
+        </svg>
+      );
+    case 'led_7seg':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="9" y="5" width="22" height="30" rx="3" fill="#0f172a" stroke="#475569" strokeWidth="1.5" />
+          <rect x="14" y="10" width="12" height="2.5" rx="1" fill="#ef4444" />
+          <rect x="24" y="12" width="2.5" height="7" rx="1" fill="#ef4444" />
+          <rect x="14" y="18.5" width="12" height="2.5" rx="1" fill="#ef4444" />
+          <rect x="24" y="21" width="2.5" height="7" rx="1" fill="#ef4444" />
+          <rect x="14" y="27.5" width="12" height="2.5" rx="1" fill="#ef4444" />
+        </svg>
+      );
+    case 'lcd_16x2':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="4" y="10" width="32" height="20" rx="3" fill="#14532d" stroke="#166534" strokeWidth="1.5" />
+          <rect x="8" y="14" width="24" height="12" rx="1.5" fill="#84cc16" />
+          <line x1="10" y1="18" x2="26" y2="18" stroke="#14532d" strokeWidth="1.5" />
+          <line x1="10" y1="22" x2="22" y2="22" stroke="#14532d" strokeWidth="1.5" />
+        </svg>
+      );
+    case 'ac_source_1p':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="6" y="8" width="28" height="24" rx="5" fill="#0f172a" stroke="#f97316" strokeWidth="1.5" />
+          <path d="M12 20q4-7 8 0t8 0" fill="none" stroke="#fdba74" strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'ac_source_3p':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="5" y="7" width="30" height="26" rx="5" fill="#0f172a" stroke="#ef4444" strokeWidth="1.5" />
+          <text x="20" y="19" textAnchor="middle" fill="#fca5a5" fontSize="8" fontWeight="700">3P~</text>
+          <text x="20" y="28" textAnchor="middle" fill="#fbbf24" fontSize="7" fontWeight="700">380V</text>
+        </svg>
+      );
+    case 'cb_1p':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="10" y="6" width="20" height="28" rx="3" fill="#e2e8f0" stroke="#64748b" strokeWidth="1.5" />
+          <rect x="10" y="6" width="20" height="6" rx="2" fill="#059669" />
+          <rect x="14" y="18" width="12" height="6" rx="1.5" fill="#059669" />
+        </svg>
+      );
+    case 'cb_3p':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="6" y="6" width="28" height="28" rx="3" fill="#e2e8f0" stroke="#64748b" strokeWidth="1.5" />
+          <rect x="6" y="6" width="28" height="6" rx="2" fill="#059669" />
+          <rect x="10" y="18" width="20" height="6" rx="1.5" fill="#059669" />
+        </svg>
+      );
+    case 'relay':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="6" y="8" width="28" height="24" rx="4" fill="#0c4a6e" stroke="#0284c7" strokeWidth="1.5" />
+          <rect x="10" y="14" width="7" height="12" rx="1" fill="#38bdf8" />
+          <line x1="22" y1="20" x2="30" y2="14" stroke="#34d399" strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'contactor':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="5" y="7" width="30" height="26" rx="4" fill="#1e293b" stroke="#64748b" strokeWidth="1.5" />
+          <rect x="5" y="7" width="30" height="6" rx="2" fill="#059669" />
+          <line x1="12" y1="16" x2="12" y2="28" stroke="#34d399" strokeWidth="2" />
+          <line x1="20" y1="16" x2="20" y2="28" stroke="#34d399" strokeWidth="2" />
+          <line x1="28" y1="16" x2="28" y2="28" stroke="#34d399" strokeWidth="2" />
+        </svg>
+      );
+    case 'transformer':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="6" y="8" width="28" height="24" rx="4" fill="#f1f5f9" stroke="#64748b" strokeWidth="1.5" />
+          <line x1="19" y1="12" x2="19" y2="28" stroke="#475569" strokeWidth="1.8" />
+          <line x1="21" y1="12" x2="21" y2="28" stroke="#475569" strokeWidth="1.8" />
+          <path d="M12 12a3 3 0 0 1 0 6 3 3 0 0 1 0 6 3 3 0 0 1 0 4" fill="none" stroke="#d97706" strokeWidth="2" />
+          <path d="M28 12a3 3 0 0 0 0 6 3 3 0 0 0 0 6 3 3 0 0 0 0 4" fill="none" stroke="#0284c7" strokeWidth="2" />
+        </svg>
+      );
+    case 'inductor':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <path d="M5 22a4 4 0 0 1 8 0 4 4 0 0 1 8 0 4 4 0 0 1 8 0 4 4 0 0 1 6 0" fill="none" stroke="#d97706" strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="6" y1="14" x2="34" y2="14" stroke="#475569" strokeWidth="1.8" />
+        </svg>
+      );
+    case 'ac_capacitor':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="4" y1="20" x2="16" y2="20" stroke="#64748b" strokeWidth="2.5" />
+          <line x1="24" y1="20" x2="36" y2="20" stroke="#64748b" strokeWidth="2.5" />
+          <line x1="16" y1="10" x2="16" y2="30" stroke="#0284c7" strokeWidth="3" strokeLinecap="round" />
+          <line x1="24" y1="10" x2="24" y2="30" stroke="#0284c7" strokeWidth="3" strokeLinecap="round" />
+        </svg>
+      );
+    case 'ac_lamp':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <circle cx="20" cy="17" r="10" fill="#fef08a" stroke="#ca8a04" strokeWidth="1.5" />
+          <rect x="15" y="26" width="10" height="7" rx="2" fill="#64748b" />
+        </svg>
+      );
+    case 'motor_1p':
+    case 'motor_3p':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="6" y="6" width="28" height="28" rx="6" fill="#334155" stroke="#64748b" strokeWidth="1.5" />
+          <circle cx="20" cy="20" r="10" fill="#064e3b" stroke="#10b981" strokeWidth="1.5" />
+          <text x="20" y="23" textAnchor="middle" fill="#f8fafc" fontSize="8" fontWeight="700">
+            {type === 'motor_3p' ? '3~' : '1~'}
+          </text>
+        </svg>
+      );
+    case 'rf_tx':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="6" y="10" width="24" height="20" rx="4" fill="#0c4a6e" stroke="#0284c7" strokeWidth="1.5" />
+          <path d="M31 15a7 7 0 0 1 0 10M34 12a11 11 0 0 1 0 16" fill="none" stroke="#38bdf8" strokeWidth="1.8" strokeLinecap="round" />
+          <text x="18" y="23" textAnchor="middle" fill="#e0f2fe" fontSize="8" fontWeight="700">TX</text>
+        </svg>
+      );
+    case 'rf_rx':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="10" y="10" width="24" height="20" rx="4" fill="#134e4a" stroke="#14b8a6" strokeWidth="1.5" />
+          <path d="M9 15a7 7 0 0 0 0 10M6 12a11 11 0 0 0 0 16" fill="none" stroke="#2dd4bf" strokeWidth="1.8" strokeLinecap="round" />
+          <text x="22" y="23" textAnchor="middle" fill="#ccfbf1" fontSize="8" fontWeight="700">RX</text>
+        </svg>
+      );
+    case 'motor_dc':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <circle cx="20" cy="18" r="12" fill="#475569" stroke="#334155" strokeWidth="1.5" />
+          <circle cx="20" cy="18" r="4" fill="#e2e8f0" />
+          <line x1="15" y1="29" x2="15" y2="36" stroke="#ef4444" strokeWidth="2.2" />
+          <line x1="25" y1="29" x2="25" y2="36" stroke="#334155" strokeWidth="2.2" />
+        </svg>
+      );
+    case 'buzzer':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <circle cx="20" cy="19" r="12" fill="#0f172a" stroke="#475569" strokeWidth="1.5" />
+          <circle cx="20" cy="19" r="4" fill="#94a3b8" />
+          <line x1="15" y1="31" x2="15" y2="36" stroke="#64748b" strokeWidth="2" />
+          <line x1="25" y1="31" x2="25" y2="36" stroke="#64748b" strokeWidth="2" />
+        </svg>
+      );
+    case 'servo':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="7" y="13" width="26" height="18" rx="3" fill="#0284c7" stroke="#0369a1" strokeWidth="1.5" />
+          <circle cx="17" cy="18" r="4" fill="#f8fafc" />
+          <line x1="17" y1="18" x2="29" y2="8" stroke="#f8fafc" strokeWidth="3.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'ultrasonic':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="4" y="11" width="32" height="18" rx="3" fill="#0369a1" stroke="#075985" strokeWidth="1.5" />
+          <circle cx="13" cy="20" r="6" fill="#cbd5e1" stroke="#475569" strokeWidth="1.5" />
+          <circle cx="27" cy="20" r="6" fill="#cbd5e1" stroke="#475569" strokeWidth="1.5" />
+        </svg>
+      );
+    default:
+      return <ExtraMiniPartIcon type={type} />;
+  }
+};
+
+export const RightPanel: React.FC = () => {
+  const {
+    components,
+    wires,
+    selection,
+    selectionSource,
+    selectedComponentIds,
+    savedGroups,
+    activeWireColor,
+    isSimulating,
+    simulationResult,
+    mcuPinSnapshot,
+    showPinLabels,
+    addComponent,
+    rotateComponent,
+    duplicateComponent,
+    setComponentScale,
+    groupSelectedComponents,
+    ungroupComponents,
+    saveGroupTemplate,
+    insertGroupTemplate,
+    deleteGroupTemplate,
+    importGroupTemplate,
+    updateComponentProperties,
+    deleteSelected,
+    updateWireColor,
+    updateWireGauge,
+    updateWireWaypoints,
+    replaceComponent,
+    replaceFuse,
+    resetOverloadRelay,
+    testRccb,
+    resetScrLatch,
+    replaceWire,
+    buzzerMuted,
+    toggleBuzzerMute,
+    setActiveWireColor,
+    toggleShowPinLabels,
+    setCodeDrawerOpen,
+    loadProject,
+    showToast,
+  } = useCircuitStore();
+
+  const [tab, setTab] = useState<'palette' | 'inspector'>('palette');
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [wikiOpen, setWikiOpen] = useState(true);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [newGroupName, setNewGroupName] = useState('');
+  const groupFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (selection && selectionSource === 'canvas') setTab('inspector');
+    else if (!selection && tab === 'inspector') setTab('palette');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selection, selectionSource]);
+
+  const selectedComp =
+    selection?.kind === 'component'
+      ? components.find((c) => c.id === selection.id) ?? null
+      : null;
+  const selectedWire =
+    selection?.kind === 'wire' ? wires.find((w) => w.id === selection.id) ?? null : null;
+
+  const simComp = selectedComp ? simulationResult?.components[selectedComp.id] : undefined;
+  const simWire = selectedWire ? simulationResult?.wires[selectedWire.id] : undefined;
+
+  const handleQuickAdd = (type: ComponentType) => {
+    const offset = (components.length % 5) * 40;
+    addComponent(type, 460 + offset, 280 + offset);
+    showToast(`Đã thêm ${COMPONENT_DEFS[type].shortName} vào vùng vẽ.`, 'info');
+  };
+
+  const handleImportGroupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const ok = importGroupTemplate(String(reader.result ?? ''));
+      if (!ok) showToast('Tệp JSON nhóm linh kiện không hợp lệ.', 'error');
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const renderPalette = () => (
+    <div className="space-y-3">
+      {PALETTE_GROUPS.map((group) => {
+        const isCollapsed = Boolean(collapsedGroups[group.id]);
+        return (
+          <div
+            key={group.id}
+            className="rounded-lg border border-slate-200/80 bg-slate-50/40 dark:border-slate-800 dark:bg-slate-800/20 overflow-hidden"
+          >
+            <button
+              type="button"
+              onClick={() =>
+                setCollapsedGroups((prev) => ({ ...prev, [group.id]: !prev[group.id] }))
+              }
+              aria-expanded={!isCollapsed}
+              className="flex w-full items-center justify-between px-2.5 py-2 text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/60 cursor-pointer"
+            >
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                {isCollapsed ? (
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                )}
+                {group.title}
+              </span>
+              <span className="font-mono text-[10px] font-medium text-slate-400">
+                {group.items.length}
+              </span>
+            </button>
+            {!isCollapsed && (
+              <div className="grid grid-cols-2 gap-1.5 p-2 pt-0.5">
+                {group.items.map((type) => {
+                  const def = COMPONENT_DEFS[type];
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('application/machky-component', type);
+                        e.dataTransfer.effectAllowed = 'copy';
+                      }}
+                      onClick={() => handleQuickAdd(type)}
+                      className="flex flex-col items-center gap-1.5 rounded-lg border border-slate-200 bg-white p-2.5 text-center transition-colors hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-700/80 dark:bg-slate-900/70 dark:hover:border-sky-600 dark:hover:bg-sky-950/40 cursor-pointer"
+                      aria-label={`Thêm ${def.name}`}
+                    >
+                      <span className="flex h-9 w-9 items-center justify-center rounded-md bg-slate-50 dark:bg-slate-800/80">
+                        <MiniPartIcon type={type} />
+                      </span>
+                      <span className="text-xs font-medium text-slate-800 dark:text-slate-200 leading-tight">
+                        {def.shortName}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {/* Thư viện nhóm linh kiện đã lưu */}
+      <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+            <Layers className="h-3.5 w-3.5 text-indigo-500" />
+            Nhóm đã lưu ({savedGroups.length})
+          </span>
+          <button
+            type="button"
+            onClick={() => groupFileInputRef.current?.click()}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[10.5px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+            title="Nhập nhóm linh kiện từ tệp JSON"
+          >
+            <Upload className="h-3 w-3" />
+            <span>Nhập JSON</span>
+          </button>
+          <input
+            ref={groupFileInputRef}
+            type="file"
+            accept=".json"
+            onChange={handleImportGroupFile}
+            className="hidden"
+          />
+        </div>
+        {savedGroups.length === 0 ? (
+          <p className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+            Giữ Shift + nhấn chọn nhiều linh kiện rồi bấm Gom nhóm để lưu cụm dùng lại.
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            {savedGroups.map((grp) => (
+              <div
+                key={grp.id}
+                className="flex items-center justify-between gap-1.5 rounded-lg border border-indigo-200/70 bg-indigo-50/40 px-2.5 py-1.5 dark:border-indigo-900/60 dark:bg-indigo-950/30"
+              >
+                <button
+                  type="button"
+                  onClick={() => insertGroupTemplate(grp.id, 460, 280)}
+                  className="min-w-0 flex-1 text-left cursor-pointer"
+                  title="Chèn nhóm này vào vùng vẽ"
+                >
+                  <p className="truncate text-xs font-semibold text-indigo-900 dark:text-indigo-200">
+                    {grp.name}
+                  </p>
+                  <p className="font-mono text-[10px] text-indigo-600/80 dark:text-indigo-400">
+                    {grp.components.length} LK · {grp.wires.length} dây
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportGroupToFile(grp)}
+                  className="rounded p-1 text-slate-500 hover:bg-white hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+                  aria-label={`Xuất JSON nhóm ${grp.name}`}
+                  title="Xuất tệp JSON"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteGroupTemplate(grp.id)}
+                  className="rounded p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/50 cursor-pointer"
+                  aria-label={`Xóa nhóm ${grp.name}`}
+                  title="Xóa khỏi thư viện"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Default wire color */}
+      <div className="border-t border-slate-200 pt-3.5 dark:border-slate-800">
+        <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+          Màu dây mặc định
+        </p>
+        <div className="mt-2 flex items-center gap-2">
+          {WIRE_COLORS.map((c) => {
+            const active = activeWireColor === c.value;
+            return (
+              <button
+                key={c.value}
+                type="button"
+                onClick={() => setActiveWireColor(c.value)}
+                className={`h-6 w-6 rounded-full border-2 transition-transform cursor-pointer ${
+                  active
+                    ? 'scale-110 border-sky-500 ring-2 ring-sky-500/30'
+                    : 'border-white dark:border-slate-800'
+                }`}
+                style={{ backgroundColor: c.value }}
+                aria-label={`Chọn màu dây ${c.name}`}
+                title={c.name}
+              />
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Quick canvas toggle */}
+      <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
+        <label className="flex cursor-pointer items-center justify-between text-xs text-slate-700 dark:text-slate-300">
+          <span>Hiện ký hiệu chân nối</span>
+          <input
+            type="checkbox"
+            checked={showPinLabels}
+            onChange={toggleShowPinLabels}
+            className="h-4 w-4 rounded accent-sky-600"
+          />
+        </label>
+      </div>
+
+      {/* Mobile-accessible Presets list */}
+      <div className="border-t border-slate-200 pt-3.5 dark:border-slate-800 md:hidden">
+        <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+          Mạch mẫu nhanh
+        </p>
+        <div className="mt-2 space-y-1.5">
+          {CIRCUIT_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => {
+                loadProject(preset.project);
+                setMobileOpen(false);
+                showToast(`Đã tải mẫu "${preset.name}".`, 'success');
+              }}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-left text-xs hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+            >
+              <span className="font-medium text-slate-800 dark:text-slate-200">{preset.name}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderInspector = () => {
+    if (!selectedComp && !selectedWire) {
+      return (
+        <div className="py-8 text-center">
+          <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+            Chưa chọn linh kiện hoặc dây nối
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            Nhấn vào một phần tử trên vùng vẽ để chỉnh thông số.
+          </p>
+        </div>
+      );
+    }
+
+    if (selectedWire) {
+      const currentGauge = (selectedWire.gaugeMm2 ?? DEFAULT_WIRE_GAUGE) as WireGauge;
+      const ampacity = getWireAmpacity(currentGauge);
+      const loadPct = simWire ? Math.min(200, Math.round((simWire.loadRatio ?? 0) * 100)) : 0;
+      return (
+        <div className="space-y-4">
+          <div className="flex items-start justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Dây dẫn
+              </h3>
+              <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {selectedWire.from.componentId}:{selectedWire.from.pin} → {selectedWire.to.componentId}:{selectedWire.to.pin}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={deleteSelected}
+              className="rounded-lg p-1.5 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
+              aria-label="Xóa dây dẫn"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+
+          {selectedWire.burned && (
+            <div className="rounded-lg border border-red-300 bg-red-50 p-2.5 text-xs text-red-800 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-200 space-y-2">
+              <p className="font-semibold">Dây đã cháy / đứt mạch</p>
+              <p className="text-[11px] leading-snug">
+                {selectedWire.burnReason ?? `Dòng vượt quá chịu tải dây ${currentGauge} mm² (${ampacity}A).`}
+              </p>
+              <button
+                type="button"
+                onClick={() => replaceWire(selectedWire.id)}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-red-600 py-1.5 text-xs font-semibold text-white hover:bg-red-700 cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Thay dây mới</span>
+              </button>
+            </div>
+          )}
+
+          <div>
+            <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Màu dây</p>
+            <div className="mt-2 flex items-center gap-2">
+              {WIRE_COLORS.map((c) => (
+                <button
+                  key={c.value}
+                  type="button"
+                  onClick={() => updateWireColor(selectedWire.id, c.value)}
+                  className={`h-6 w-6 rounded-full border-2 cursor-pointer ${
+                    selectedWire.color === c.value
+                      ? 'scale-110 border-sky-500 ring-2 ring-sky-500/30'
+                      : 'border-white dark:border-slate-800'
+                  }`}
+                  style={{ backgroundColor: c.value }}
+                  aria-label={`Đổi màu dây sang ${c.name}`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-wire-gauge" className="font-medium text-slate-700 dark:text-slate-300">
+                Tiết diện dây (mm²)
+              </label>
+              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                {currentGauge} mm² · ~{ampacity}A
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {WIRE_GAUGE_OPTIONS.map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => updateWireGauge(selectedWire.id, g)}
+                  className={`rounded-md border py-1 font-mono text-[10.5px] font-medium cursor-pointer ${
+                    currentGauge === g
+                      ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+            {isSimulating && simWire && !selectedWire.burned && (
+              <div className="pt-1 space-y-1">
+                <div className="flex justify-between font-mono text-[10.5px] tabular-nums">
+                  <span className="text-slate-500">Mức mang tải:</span>
+                  <span
+                    className={
+                      simWire.thermalState === 'overheated'
+                        ? 'font-semibold text-red-600 dark:text-red-400'
+                        : simWire.thermalState === 'warm'
+                          ? 'font-semibold text-amber-600 dark:text-amber-400'
+                          : 'text-slate-700 dark:text-slate-300'
+                    }
+                  >
+                    {loadPct}% ({Math.abs(simWire.current).toFixed(2)}A / {ampacity}A)
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                  <div
+                    className={`h-full transition-all ${
+                      simWire.thermalState === 'overheated'
+                        ? 'bg-red-600'
+                        : simWire.thermalState === 'warm'
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500'
+                    }`}
+                    style={{ width: `${Math.min(100, loadPct)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
+                <Waypoints className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                Số điểm bẻ góc: {selectedWire.waypoints?.length ?? 0}
+              </span>
+            </div>
+            {selectedWire.waypoints && selectedWire.waypoints.length > 0 && (
+              <button
+                type="button"
+                onClick={() => updateWireWaypoints(selectedWire.id, undefined, true)}
+                className="w-full rounded-lg border border-slate-200 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Tự động xếp dây
+              </button>
+            )}
+            <p className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+              Kéo thẳng đoạn dây để dời ngang/dọc. Nhấn vào giao điểm giữa 2 dây để đổi cầu nhảy ↔ chấm nối điện.
+            </p>
+          </div>
+          {isSimulating && simWire && (
+            <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-1.5 text-xs font-mono tabular-nums">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Dòng điện:</span>
+                <span className="font-medium text-slate-900 dark:text-white">
+                  {formatCurrent(Math.abs(simWire.current))}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Điện thế nút:</span>
+                <span className="font-medium text-slate-900 dark:text-white">
+                  {formatVoltage(simWire.voltage)}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (!selectedComp) return null;
+    const def = COMPONENT_DEFS[selectedComp.type];
+    const props = selectedComp.properties;
+    const statusInfo = simComp ? STATUS_LABELS[simComp.status] : null;
+    const mcuState = selectedComp.type === 'mcu' ? mcuPinSnapshot[selectedComp.id] : undefined;
+
+    return (
+      <div className="space-y-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                {def.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setWikiOpen((v) => !v)}
+                className={`rounded-full p-0.5 transition-colors cursor-pointer ${
+                  wikiOpen
+                    ? 'text-sky-600 dark:text-sky-400'
+                    : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                }`}
+                aria-expanded={wikiOpen}
+                aria-label="Thông tin & Wiki linh kiện"
+                title="Xem/ẩn thông tin Wiki linh kiện"
+              >
+                <Info className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {selectedComp.id} · Góc {selectedComp.rotation}°
+            </p>
+          </div>
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => rotateComponent(selectedComp.id)}
+              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              aria-label="Xoay 90 độ"
+              title="Xoay 90° (R)"
+            >
+              <RotateCw className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => duplicateComponent(selectedComp.id)}
+              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              aria-label="Nhân bản linh kiện"
+              title="Nhân bản"
+            >
+              <Copy className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={deleteSelected}
+              className="rounded-lg p-1.5 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
+              aria-label="Xóa linh kiện"
+              title="Xóa (Delete)"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Burned / Overheat alert + Replace button */}
+        {(props.burned || simComp?.thermalState === 'overheated') && (
+          <div className="rounded-lg border border-red-300 bg-red-50 p-2.5 text-xs text-red-800 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-200 space-y-2">
+            <p className="font-semibold">
+              {props.burned ? 'Linh kiện đã cháy / hở mạch' : 'Cảnh báo quá tải nhiệt!'}
+            </p>
+            <p className="text-[11px] leading-snug">
+              {props.burnReason ?? simComp?.burnReason ?? 'Công suất hoặc điện áp vượt giới hạn định mức.'}
+            </p>
+            {props.burned && (
+              <button
+                type="button"
+                onClick={() => replaceComponent(selectedComp.id)}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-red-600 py-1.5 text-xs font-semibold text-white hover:bg-red-700 cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Thay linh kiện mới</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* THT <-> SMD dual footprint switch */}
+        {SMD_SUPPORTED_TYPES.has(selectedComp.type) && (
+          <div>
+            <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              Kiểu chân hiển thị
+            </p>
+            <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+              {(
+                [
+                  { id: 'tht', label: 'THT / Thường' },
+                  { id: 'smd', label: 'SMD / Dán' },
+                ] as Array<{ id: MountStyle; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    updateComponentProperties(selectedComp.id, { mountStyle: opt.id })
+                  }
+                  className={`rounded-md py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    (props.mountStyle ?? 'tht') === opt.id
+                      ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Integrated Component Wiki Card */}
+        {wikiOpen && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] leading-snug dark:border-slate-800 dark:bg-slate-800/50 space-y-1.5">
+            <p className="text-slate-700 dark:text-slate-200">
+              <span className="font-semibold text-slate-900 dark:text-white">Nhiệm vụ: </span>
+              {def.function}
+            </p>
+            <p className="text-slate-600 dark:text-slate-300">
+              <span className="font-semibold text-slate-800 dark:text-slate-100">Ứng dụng: </span>
+              {def.application}
+            </p>
+            {def.safetyNote && (
+              <div className="mt-1 flex items-start gap-1.5 rounded-md border border-amber-300/80 bg-amber-50 p-1.5 text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <span>{def.safetyNote}</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Custom label */}
+        <div>
+          <label htmlFor="insp-label" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+            Nhãn hiển thị
+          </label>
+          <input
+            id="insp-label"
+            type="text"
+            value={props.label ?? ''}
+            onChange={(e) =>
+              updateComponentProperties(selectedComp.id, { label: e.target.value }, false)
+            }
+            className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+          />
+        </div>
+
+        {(selectedComp.type === 'battery_9v' || selectedComp.type === 'battery_aa') && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label htmlFor="insp-voltage" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Điện áp nguồn (V)
+              </label>
+              <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white">
+                {props.voltage ?? 9} V
+              </span>
+            </div>
+            <input
+              id="insp-voltage"
+              type="number"
+              min={0.5}
+              max={48}
+              step={0.5}
+              value={props.voltage ?? 9}
+              onChange={(e) =>
+                updateComponentProperties(
+                  selectedComp.id,
+                  { voltage: Math.max(0.5, Math.min(48, Number(e.target.value) || 0.5)) },
+                  false
+                )
+              }
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            />
+            <div className="flex gap-1.5">
+              {[3, 5, 9, 12].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { voltage: preset })}
+                  className={`flex-1 rounded-md border py-1 font-mono text-xs font-medium cursor-pointer ${
+                    props.voltage === preset
+                      ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {preset}V
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {selectedComp.type === 'resistor' && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label htmlFor="insp-res" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Điện trở (Ω)
+              </label>
+              <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white">
+                {formatResistance(props.resistance ?? 330)}
+              </span>
+            </div>
+            <input
+              id="insp-res"
+              type="number"
+              min={1}
+              max={1000000}
+              step={10}
+              value={props.resistance ?? 330}
+              onChange={(e) =>
+                updateComponentProperties(
+                  selectedComp.id,
+                  { resistance: Math.max(1, Math.min(1_000_000, Number(e.target.value) || 1)) },
+                  false
+                )
+              }
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            />
+            <div className="grid grid-cols-4 gap-1">
+              {[100, 220, 330, 470, 1000, 2200, 4700, 10000].map((val) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { resistance: val })}
+                  className={`rounded-md border py-1 font-mono text-[10px] font-medium cursor-pointer ${
+                    props.resistance === val
+                      ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {val >= 1000 ? `${val / 1000}k` : val}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <span className="text-[11px] text-slate-500">Vạch màu:</span>
+              <div className="flex items-center gap-1 rounded bg-[#e7d3ad] px-2 py-1 border border-[#927a52]/40">
+                {getResistorColorBands(props.resistance ?? 330).map((hex, i) => (
+                  <span key={i} className="h-3.5 w-2 rounded-[1px]" style={{ backgroundColor: hex }} />
+                ))}
+              </div>
+            </div>
+            <div className="pt-1 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  Công suất định mức (W)
+                </span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {props.ratedPower ?? 0.25} W
+                </span>
+              </div>
+              <div className="grid grid-cols-6 gap-1">
+                {RESISTOR_POWER_OPTIONS.map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => updateComponentProperties(selectedComp.id, { ratedPower: w })}
+                    className={`rounded-md border py-1 font-mono text-[10px] font-medium cursor-pointer ${
+                      (props.ratedPower ?? 0.25) === w
+                        ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {w < 1 ? `${w}` : `${w}W`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {selectedComp.type === 'ldr' && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-ldr" className="font-medium text-slate-700 dark:text-slate-300">
+                Ánh sáng nền môi trường
+              </label>
+              <span className="font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+                {props.lightLevel ?? 50}%
+              </span>
+            </div>
+            <input
+              id="insp-ldr"
+              type="range"
+              min={0}
+              max={100}
+              value={props.lightLevel ?? 50}
+              onChange={(e) =>
+                updateComponentProperties(
+                  selectedComp.id,
+                  { lightLevel: Number(e.target.value) },
+                  false
+                )
+              }
+              className="w-full accent-amber-500"
+            />
+            <div className="flex justify-between text-[10px] font-mono text-slate-500">
+              <span>Tối (100kΩ)</span>
+              <span>
+                {formatResistance(
+                  getLdrResistance(
+                    isSimulating && simComp?.effectiveLight !== undefined
+                      ? simComp.effectiveLight
+                      : props.lightLevel ?? 50
+                  )
+                )}
+              </span>
+              <span>Sáng (100Ω)</span>
+            </div>
+            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-2 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300">
+              <span>Nhận ánh sáng từ đèn/LED lân cận</span>
+              <input
+                type="checkbox"
+                checked={props.opticalCoupling !== false}
+                onChange={(e) =>
+                  updateComponentProperties(selectedComp.id, {
+                    opticalCoupling: e.target.checked,
+                  })
+                }
+                className="h-4 w-4 rounded accent-amber-500"
+              />
+            </label>
+            {isSimulating && simComp && (simComp.coupledLight ?? 0) > 0 && (
+              <div className="rounded-md bg-amber-50 px-2.5 py-1.5 font-mono text-[11px] text-amber-900 dark:bg-amber-950/40 dark:text-amber-200 space-y-0.5 tabular-nums">
+                <div className="flex justify-between">
+                  <span>Ánh sáng nền:</span>
+                  <span>{props.lightLevel ?? 50}%</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Từ đèn lân cận:</span>
+                  <span className="font-semibold">+{Math.round(simComp.coupledLight ?? 0)}%</span>
+                </div>
+                <div className="flex justify-between border-t border-amber-200/80 pt-0.5 dark:border-amber-800/60">
+                  <span>Tổng hiệu dụng:</span>
+                  <span className="font-semibold">{Math.round(simComp.effectiveLight ?? 0)}%</span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {selectedComp.type === 'capacitor' && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label htmlFor="insp-cap" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Điện dung (µF)
+              </label>
+              <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white">
+                {formatCapacitance(props.capacitance ?? 100)}
+              </span>
+            </div>
+            <input
+              id="insp-cap"
+              type="number"
+              min={1}
+              max={10000}
+              step={10}
+              value={props.capacitance ?? 100}
+              onChange={(e) =>
+                updateComponentProperties(
+                  selectedComp.id,
+                  { capacitance: Math.max(1, Math.min(10000, Number(e.target.value) || 100)) },
+                  false
+                )
+              }
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            />
+            <div className="flex gap-1.5">
+              {[10, 100, 470, 1000].map((val) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { capacitance: val })}
+                  className={`flex-1 rounded-md border py-1 font-mono text-[10px] font-medium cursor-pointer ${
+                    props.capacitance === val
+                      ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {val}µF
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {selectedComp.type === 'diode' && (
+          <div>
+            <label htmlFor="insp-dio-vf" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+              Sụt áp thuận Vf (V)
+            </label>
+            <input
+              id="insp-dio-vf"
+              type="number"
+              min={0.2}
+              max={2.0}
+              step={0.1}
+              value={props.forwardVoltage ?? 0.7}
+              onChange={(e) =>
+                updateComponentProperties(
+                  selectedComp.id,
+                  { forwardVoltage: Math.max(0.2, Number(e.target.value) || 0.7) },
+                  false
+                )
+              }
+              className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            />
+          </div>
+        )}
+
+        {selectedComp.type === 'npn' && (
+          <div>
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-beta" className="font-medium text-slate-700 dark:text-slate-300">
+                Hệ số khuếch đại β (hFE)
+              </label>
+              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                {props.beta ?? 100}
+              </span>
+            </div>
+            <input
+              id="insp-beta"
+              type="range"
+              min={20}
+              max={300}
+              step={10}
+              value={props.beta ?? 100}
+              onChange={(e) =>
+                updateComponentProperties(
+                  selectedComp.id,
+                  { beta: Number(e.target.value) },
+                  false
+                )
+              }
+              className="mt-1.5 w-full accent-sky-600"
+            />
+          </div>
+        )}
+
+        {selectedComp.type === 'mcu' && (
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => setCodeDrawerOpen(true)}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-700 py-2 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer"
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              <span>Mở lập trình khối Blockly</span>
+            </button>
+            {isSimulating && (
+              <div className="space-y-1.5 border-t border-slate-200 pt-2.5 dark:border-slate-800 font-mono text-[11px] tabular-nums">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Đọc Analog A0:</span>
+                  <span className="font-semibold text-sky-700 dark:text-sky-400">
+                    {simComp?.analogReadA0 ?? 0} / 1023
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1 pt-1">
+                  {(['d2', 'd3', 'd4', 'd5'] as McuDigitalPin[]).map((p) => {
+                    const high = Boolean(mcuState?.digitalOut[p]);
+                    return (
+                      <div key={p} className="flex items-center justify-between rounded bg-slate-100 px-2 py-1 dark:bg-slate-800">
+                        <span className="uppercase">{p}</span>
+                        <span className={high ? 'font-semibold text-emerald-600 dark:text-emerald-400' : 'text-slate-500'}>
+                          {high ? 'CAO' : 'THẤP'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {selectedComp.type === 'led' && (
+          <div className="space-y-3">
+            <div>
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Màu đèn LED</p>
+              <div className="mt-2 grid grid-cols-2 gap-1.5">
+                {(Object.keys(LED_COLOR_MAP) as LedColor[]).map((cKey) => {
+                  const meta = LED_COLOR_MAP[cKey];
+                  const active = (props.color ?? 'red') === cKey;
+                  return (
+                    <button
+                      key={cKey}
+                      type="button"
+                      onClick={() =>
+                        updateComponentProperties(selectedComp.id, {
+                          color: cKey,
+                          forwardVoltage: meta.forwardVoltage,
+                        })
+                      }
+                      className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
+                        active
+                          ? 'border-sky-600 bg-sky-50 text-sky-900 dark:border-sky-500 dark:bg-sky-950/50 dark:text-sky-100'
+                          : 'border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span className="h-3 w-3 rounded-full shrink-0" style={{ backgroundColor: meta.hex }} />
+                      <span>{meta.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="insp-vf" className="block text-[11px] text-slate-600 dark:text-slate-400">
+                  Áp ngưỡng Vf (V)
+                </label>
+                <input
+                  id="insp-vf"
+                  type="number"
+                  min={1}
+                  max={5}
+                  step={0.1}
+                  value={props.forwardVoltage ?? 2.0}
+                  onChange={(e) =>
+                    updateComponentProperties(
+                      selectedComp.id,
+                      { forwardVoltage: Math.max(0.5, Number(e.target.value) || 2.0) },
+                      false
+                    )
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label htmlFor="insp-imax" className="block text-[11px] text-slate-600 dark:text-slate-400">
+                  I tối đa (mA)
+                </label>
+                <input
+                  id="insp-imax"
+                  type="number"
+                  min={5}
+                  max={100}
+                  step={5}
+                  value={Math.round((props.maxCurrent ?? 0.03) * 1000)}
+                  onChange={(e) =>
+                    updateComponentProperties(
+                      selectedComp.id,
+                      { maxCurrent: Math.max(0.005, (Number(e.target.value) || 30) / 1000) },
+                      false
+                    )
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {(selectedComp.type === 'switch' || selectedComp.type === 'push_button') && (
+          <button
+            type="button"
+            onClick={() => updateComponentProperties(selectedComp.id, { closed: !props.closed })}
+            className={`w-full rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              props.closed
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+            }`}
+          >
+            {props.closed ? 'Trạng thái: ĐÓNG (nhấn để mở)' : 'Trạng thái: MỞ (nhấn để đóng)'}
+          </button>
+        )}
+
+        {selectedComp.type === 'potentiometer' && (
+          <div className="space-y-3">
+            <div>
+              <div className="flex items-center justify-between text-xs">
+                <label htmlFor="insp-pot-pos" className="font-medium text-slate-700 dark:text-slate-300">
+                  Vị trí núm xoay
+                </label>
+                <span className="font-mono font-semibold tabular-nums text-sky-700 dark:text-sky-400">
+                  {Math.round((props.position ?? 0.5) * 100)}%
+                </span>
+              </div>
+              <input
+                id="insp-pot-pos"
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round((props.position ?? 0.5) * 100)}
+                onChange={(e) =>
+                  updateComponentProperties(
+                    selectedComp.id,
+                    { position: Number(e.target.value) / 100 },
+                    false
+                  )
+                }
+                className="mt-1.5 w-full accent-sky-600"
+              />
+              <div className="mt-1 flex justify-between font-mono text-[10px] text-slate-500 tabular-nums">
+                <span>1–W: {formatResistance((props.resistance ?? 1000) * (props.position ?? 0.5))}</span>
+                <span>W–2: {formatResistance((props.resistance ?? 1000) * (1 - (props.position ?? 0.5)))}</span>
+              </div>
+            </div>
+            <div>
+              <label htmlFor="insp-pot-r" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Tổng điện trở (Ω)
+              </label>
+              <input
+                id="insp-pot-r"
+                type="number"
+                min={10}
+                max={1000000}
+                step={100}
+                value={props.resistance ?? 1000}
+                onChange={(e) =>
+                  updateComponentProperties(
+                    selectedComp.id,
+                    { resistance: Math.max(10, Number(e.target.value) || 1000) },
+                    false
+                  )
+                }
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </div>
+          </div>
+        )}
+
+        {(selectedComp.type === 'led_rgb' || selectedComp.type === 'led_7seg') && (
+          <div>
+            <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Chân chung (COM)</p>
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+              {(['cathode', 'anode'] as const).map((ct) => (
+                <button
+                  key={ct}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { commonType: ct })}
+                  className={`rounded-md py-1.5 text-[11px] font-medium cursor-pointer ${
+                    (props.commonType ?? 'cathode') === ct
+                      ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {ct === 'cathode' ? 'Cathode chung (-)' : 'Anode chung (+)'}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {selectedComp.type === 'lcd_16x2' && (
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => setCodeDrawerOpen(true)}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-cyan-700 py-2 text-xs font-semibold text-white hover:bg-cyan-800 cursor-pointer"
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              <span>Lập trình khối &ldquo;In chữ ra LCD&rdquo;</span>
+            </button>
+            {isSimulating && simComp?.lcdLines && (
+              <div className="rounded-md border border-lime-700/40 bg-lime-200 px-2.5 py-2 font-mono text-[11px] font-semibold text-lime-950">
+                <div>{simComp.lcdLines[0] || '\u00A0'}</div>
+                <div>{simComp.lcdLines[1] || '\u00A0'}</div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {(selectedComp.type === 'ac_source_1p' || selectedComp.type === 'ac_source_3p') && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-ac-v" className="font-medium text-slate-700 dark:text-slate-300">
+                Điện áp RMS (V~ 50Hz)
+              </label>
+              <span className="font-mono font-semibold tabular-nums text-orange-600 dark:text-orange-400">
+                {props.voltage ?? (selectedComp.type === 'ac_source_3p' ? 380 : 220)} V
+              </span>
+            </div>
+            <input
+              id="insp-ac-v"
+              type="range"
+              min={selectedComp.type === 'ac_source_3p' ? 180 : 90}
+              max={selectedComp.type === 'ac_source_3p' ? 500 : 300}
+              step={5}
+              value={props.voltage ?? (selectedComp.type === 'ac_source_3p' ? 380 : 220)}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { voltage: Number(e.target.value) }, false)
+              }
+              className="w-full accent-orange-500"
+            />
+            <div className="flex gap-1.5">
+              {(selectedComp.type === 'ac_source_3p' ? [220, 380, 460] : [110, 220, 280]).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { voltage: v })}
+                  className={`flex-1 rounded-md border py-1 font-mono text-xs font-medium cursor-pointer ${
+                    props.voltage === v
+                      ? 'border-orange-500 bg-orange-50 text-orange-700 dark:bg-orange-950/50 dark:text-orange-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {v}V
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {(selectedComp.type === 'cb_1p' || selectedComp.type === 'cb_3p') && (
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() =>
+                updateComponentProperties(selectedComp.id, {
+                  tripped: false,
+                  closed: props.tripped ? true : !props.closed,
+                })
+              }
+              className={`w-full rounded-lg py-2 text-xs font-semibold cursor-pointer ${
+                props.tripped
+                  ? 'bg-red-600 text-white hover:bg-red-700'
+                  : props.closed
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+              }`}
+            >
+              {props.tripped
+                ? 'CB đã nhảy! Nhấn để gạt lại ON'
+                : props.closed
+                  ? 'Trạng thái: BẬT (I) — nhấn để tắt'
+                  : 'Trạng thái: TẮT (O) — nhấn để bật'}
+            </button>
+            <div>
+              <label htmlFor="insp-trip-i" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Dòng ngắt bảo vệ (A)
+              </label>
+              <input
+                id="insp-trip-i"
+                type="number"
+                min={2}
+                max={100}
+                value={props.tripCurrent ?? (selectedComp.type === 'cb_3p' ? 25 : 16)}
+                onChange={(e) =>
+                  updateComponentProperties(
+                    selectedComp.id,
+                    { tripCurrent: Math.max(2, Number(e.target.value) || 16) },
+                    false
+                  )
+                }
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </div>
+          </div>
+        )}
+
+        {(selectedComp.type === 'relay' || selectedComp.type === 'contactor') && (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              Điện áp cuộn hút (A1–A2)
+            </p>
+            <div className="grid grid-cols-4 gap-1">
+              {[5, 12, 24, 220].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { coilVoltage: v })}
+                  className={`rounded-md border py-1 font-mono text-[10px] font-medium cursor-pointer ${
+                    props.coilVoltage === v
+                      ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {v}V
+                </button>
+              ))}
+            </div>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+              {(props.coilVoltage ?? 5) >= 110 ? 'Cuộn hút AC 220V.' : 'Cuộn hút DC cách ly với tiếp điểm AC.'}
+            </p>
+          </div>
+        )}
+
+        {selectedComp.type === 'transformer' && (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              Điện áp thứ cấp (S1–S2)
+            </p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {[12, 24, 48].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { secondaryVoltage: v })}
+                  className={`rounded-md border py-1 font-mono text-xs font-medium cursor-pointer ${
+                    (props.secondaryVoltage ?? 12) === v
+                      ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {v}V~
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {selectedComp.type === 'inductor' && (
+          <div className="space-y-2">
+            <label htmlFor="insp-ind" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+              Độ tự cảm (mH)
+            </label>
+            <input
+              id="insp-ind"
+              type="number"
+              min={1}
+              max={5000}
+              step={10}
+              value={props.inductance ?? 100}
+              onChange={(e) =>
+                updateComponentProperties(
+                  selectedComp.id,
+                  { inductance: Math.max(1, Number(e.target.value) || 100) },
+                  false
+                )
+              }
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            />
+          </div>
+        )}
+
+        {selectedComp.type === 'ac_capacitor' && (
+          <div className="space-y-2">
+            <label htmlFor="insp-ac-cap" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+              Điện dung tụ AC (µF)
+            </label>
+            <input
+              id="insp-ac-cap"
+              type="number"
+              min={1}
+              max={500}
+              step={5}
+              value={props.capacitance ?? 20}
+              onChange={(e) =>
+                updateComponentProperties(
+                  selectedComp.id,
+                  { capacitance: Math.max(1, Number(e.target.value) || 20) },
+                  false
+                )
+              }
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            />
+          </div>
+        )}
+
+        {(selectedComp.type === 'ac_lamp' ||
+          selectedComp.type === 'motor_1p' ||
+          selectedComp.type === 'motor_3p') && (() => {
+          const isMotor = selectedComp.type === 'motor_1p' || selectedComp.type === 'motor_3p';
+          const motorSpecs = isMotor
+            ? computeMotorSpecs(
+                selectedComp.type as 'motor_1p' | 'motor_3p',
+                props.ratedPower,
+                props.ratedVoltage,
+                props.poles,
+                props.frequency ?? 50
+              )
+            : null;
+          return (
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <label htmlFor="insp-power" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Công suất định mức (W)
+                </label>
+                <input
+                  id="insp-power"
+                  type="number"
+                  min={5}
+                  max={15000}
+                  step={selectedComp.type === 'ac_lamp' ? 10 : 50}
+                  value={props.ratedPower ?? (selectedComp.type === 'ac_lamp' ? 60 : selectedComp.type === 'motor_3p' ? 1500 : 750)}
+                  onChange={(e) =>
+                    updateComponentProperties(
+                      selectedComp.id,
+                      { ratedPower: Math.max(5, Number(e.target.value) || 60) },
+                      false
+                    )
+                  }
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+              </div>
+              {isMotor && motorSpecs && (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <p className="text-[11px] font-medium text-slate-700 dark:text-slate-300">Số cực (P)</p>
+                      <div className="mt-1 grid grid-cols-3 gap-1">
+                        {([2, 4, 6] as MotorPoles[]).map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => updateComponentProperties(selectedComp.id, { poles: p })}
+                            className={`rounded-md border py-1 font-mono text-[11px] font-semibold cursor-pointer ${
+                              motorSpecs.poles === p
+                                ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                                : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {p}P
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="insp-motor-v" className="block text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                        Áp định mức (V)
+                      </label>
+                      <input
+                        id="insp-motor-v"
+                        type="number"
+                        min={24}
+                        max={690}
+                        step={10}
+                        value={motorSpecs.ratedVoltage}
+                        onChange={(e) =>
+                          updateComponentProperties(
+                            selectedComp.id,
+                            { ratedVoltage: Math.max(24, Number(e.target.value) || motorSpecs.ratedVoltage) },
+                            false
+                          )
+                        }
+                        className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] tabular-nums space-y-1 dark:border-slate-700 dark:bg-slate-800/50">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Tốc độ định mức:</span>
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {motorSpecs.ratedRpm} RPM
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Dòng định mức:</span>
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {motorSpecs.ratedCurrentA} A
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Dây đồng cuộn dây:</span>
+                      <span className="font-semibold text-amber-700 dark:text-amber-400">
+                        {motorSpecs.coilWireGaugeMm2} mm²
+                      </span>
+                    </div>
+                    {isSimulating && simComp && (
+                      <div className="flex justify-between border-t border-slate-200 pt-1 dark:border-slate-700">
+                        <span className="text-slate-500">Tốc độ thực tế:</span>
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                          {simComp.actualRpm ?? 0} RPM
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <label className="flex cursor-pointer items-center justify-between rounded-lg border border-amber-200 bg-amber-50/60 px-2.5 py-2 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                    <span>Giả lập kẹt rotor (quá tải nhiệt)</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(props.lockedRotor)}
+                      onChange={(e) =>
+                        updateComponentProperties(selectedComp.id, { lockedRotor: e.target.checked })
+                      }
+                      className="h-4 w-4 rounded accent-red-600"
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+          );
+        })()}
+
+        {selectedComp.type === 'multimeter' && (
+          <div>
+            <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Chế độ đo</p>
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => updateComponentProperties(selectedComp.id, { mode: 'voltage' })}
+                className={`rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                  (props.mode ?? 'voltage') === 'voltage'
+                    ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Điện áp (V)
+              </button>
+              <button
+                type="button"
+                onClick={() => updateComponentProperties(selectedComp.id, { mode: 'current' })}
+                className={`rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                  props.mode === 'current'
+                    ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Dòng điện (mA)
+              </button>
+            </div>
+            <p className="mt-2 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+              {(props.mode ?? 'voltage') === 'voltage'
+                ? 'Mắc song song với hai điểm cần đo hiệu điện thế (DC hoặc AC RMS).'
+                : 'Mắc nối tiếp vào nhánh mạch cần đo cường độ dòng điện.'}
+            </p>
+          </div>
+        )}
+
+        {(selectedComp.type === 'rf_tx' || selectedComp.type === 'rf_rx') && (
+          <div className="space-y-3">
+            <div>
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Giao thức truyền</p>
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                {(['rf', 'ir'] as WirelessProtocol[]).map((proto) => (
+                  <button
+                    key={proto}
+                    type="button"
+                    onClick={() => updateComponentProperties(selectedComp.id, { signalProtocol: proto })}
+                    className={`rounded-md py-1.5 text-[11px] font-semibold cursor-pointer ${
+                      (props.signalProtocol ?? 'rf') === proto
+                        ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {proto === 'rf' ? 'RF 433MHz' : 'IR Hồng ngoại'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Kênh (Channel)</p>
+              <div className="mt-1.5 grid grid-cols-4 gap-1">
+                {[1, 2, 3, 4].map((ch) => (
+                  <button
+                    key={ch}
+                    type="button"
+                    onClick={() => updateComponentProperties(selectedComp.id, { channel: ch })}
+                    className={`rounded-md border py-1 font-mono text-xs font-semibold cursor-pointer ${
+                      (props.channel ?? 1) === ch
+                        ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    CH{ch}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {selectedComp.type === 'rf_tx' && (
+              <>
+                <div>
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor="insp-tx-code" className="font-medium text-slate-700 dark:text-slate-300">
+                      Mã lệnh phát (#)
+                    </label>
+                    <span className="font-mono font-semibold tabular-nums text-sky-700 dark:text-sky-400">
+                      #{props.dataCode ?? 1}
+                    </span>
+                  </div>
+                  <input
+                    id="insp-tx-code"
+                    type="range"
+                    min={0}
+                    max={15}
+                    value={props.dataCode ?? 1}
+                    onChange={(e) =>
+                      updateComponentProperties(selectedComp.id, { dataCode: Number(e.target.value) }, false)
+                    }
+                    className="mt-1 w-full accent-sky-600"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor="insp-tx-range" className="font-medium text-slate-700 dark:text-slate-300">
+                      Tầm phát sóng
+                    </label>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                      {props.wirelessRange ?? ((props.signalProtocol ?? 'rf') === 'ir' ? 320 : 560)} px
+                    </span>
+                  </div>
+                  <input
+                    id="insp-tx-range"
+                    type="range"
+                    min={200}
+                    max={900}
+                    step={20}
+                    value={props.wirelessRange ?? ((props.signalProtocol ?? 'rf') === 'ir' ? 320 : 560)}
+                    onChange={(e) =>
+                      updateComponentProperties(selectedComp.id, { wirelessRange: Number(e.target.value) }, false)
+                    }
+                    className="mt-1 w-full accent-sky-600"
+                  />
+                </div>
+              </>
+            )}
+            {selectedComp.type === 'rf_rx' && isSimulating && simComp && (
+              <div className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-800/60">
+                {simComp.wirelessActive ? (
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                    Đang giải mã lệnh #{simComp.receivedCode ?? 0} → OUT 5.0V
+                  </span>
+                ) : (
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Chưa nhận được sóng phù hợp (OUT 0.0V)
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {selectedComp.type === 'motor_dc' && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-mdc-v" className="font-medium text-slate-700 dark:text-slate-300">
+                Điện áp định mức (V)
+              </label>
+              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                {props.voltage ?? 9} V
+              </span>
+            </div>
+            <input
+              id="insp-mdc-v"
+              type="range"
+              min={3}
+              max={24}
+              value={props.voltage ?? 9}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { voltage: Number(e.target.value) }, false)
+              }
+              className="w-full accent-sky-600"
+            />
+            {isSimulating && simComp && (
+              <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                Chiều quay:{' '}
+                <strong className="text-slate-900 dark:text-white">
+                  {simComp.motorDirection === 'cw'
+                    ? 'Thuận (CW)'
+                    : simComp.motorDirection === 'ccw'
+                      ? 'Ngược (CCW)'
+                      : 'Dừng'}
+                </strong>
+              </p>
+            )}
+          </div>
+        )}
+
+        {selectedComp.type === 'buzzer' && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-bz-freq" className="font-medium text-slate-700 dark:text-slate-300">
+                Tần số âm thanh (Hz)
+              </label>
+              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                {props.frequencyHz ?? 1200} Hz
+              </span>
+            </div>
+            <input
+              id="insp-bz-freq"
+              type="range"
+              min={200}
+              max={4000}
+              step={50}
+              value={props.frequencyHz ?? 1200}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { frequencyHz: Number(e.target.value) }, false)
+              }
+              className="w-full accent-sky-600"
+            />
+            <button
+              type="button"
+              onClick={toggleBuzzerMute}
+              className={`inline-flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-medium cursor-pointer ${
+                buzzerMuted
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+              }`}
+            >
+              {buzzerMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              <span>{buzzerMuted ? 'Đã tắt tiếng còi' : 'Đang bật tiếng còi (Web Audio)'}</span>
+            </button>
+          </div>
+        )}
+
+        {selectedComp.type === 'servo' && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-srv-ang" className="font-medium text-slate-700 dark:text-slate-300">
+                Góc mặc định (khi chưa cấp SIG)
+              </label>
+              <span className="font-mono font-semibold tabular-nums text-sky-700 dark:text-sky-400">
+                {Math.round(isSimulating && simComp?.servoAngle !== undefined ? simComp.servoAngle : props.servoAngle ?? 90)}°
+              </span>
+            </div>
+            <input
+              id="insp-srv-ang"
+              type="range"
+              min={0}
+              max={180}
+              value={props.servoAngle ?? 90}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { servoAngle: Number(e.target.value) }, false)
+              }
+              className="w-full accent-sky-600"
+            />
+          </div>
+        )}
+
+        {selectedComp.type === 'ultrasonic' && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-us-dist" className="font-medium text-slate-700 dark:text-slate-300">
+                Khoảng cách vật cản
+              </label>
+              <span className="font-mono font-semibold tabular-nums text-sky-700 dark:text-sky-400">
+                {props.distanceCm ?? 120} cm
+              </span>
+            </div>
+            <input
+              id="insp-us-dist"
+              type="range"
+              min={2}
+              max={400}
+              value={props.distanceCm ?? 120}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { distanceCm: Number(e.target.value) }, false)
+              }
+              className="w-full accent-sky-600"
+            />
+            <div className="flex justify-between text-[10px] font-mono text-slate-500 tabular-nums">
+              <span>2 cm (0V)</span>
+              <span>
+                ECHO: {(((Math.min(400, Math.max(2, props.distanceCm ?? 120)) - 2) / 398) * 5).toFixed(2)}V
+              </span>
+              <span>400 cm (5V)</span>
+            </div>
+          </div>
+        )}
+
+        {/* Scale / Resize component */}
+        <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <label
+              htmlFor="insp-comp-scale"
+              className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300"
+            >
+              <Maximize2 className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+              Kích thước hiển thị
+            </label>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                {Math.round((selectedComp.scale ?? 1) * 100)}%
+              </span>
+              {(selectedComp.scale ?? 1) !== 1 && (
+                <button
+                  type="button"
+                  onClick={() => setComponentScale(selectedComp.id, 1, true)}
+                  className="text-[10px] font-medium text-sky-600 hover:underline dark:text-sky-400 cursor-pointer"
+                >
+                  Đặt lại
+                </button>
+              )}
+            </div>
+          </div>
+          <input
+            id="insp-comp-scale"
+            type="range"
+            min={0.6}
+            max={1.8}
+            step={0.1}
+            value={selectedComp.scale ?? 1}
+            onChange={(e) => setComponentScale(selectedComp.id, Number(e.target.value), false)}
+            className="w-full accent-sky-600"
+          />
+        </div>
+
+        {/* Multi-select Grouping & Saved Library controls */}
+        {(selectedComponentIds.length > 1 || selectedComp.groupId) && (
+          <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
+            {selectedComponentIds.length > 1 && (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-2.5 space-y-2 dark:border-indigo-900/60 dark:bg-indigo-950/30">
+                <p className="text-xs font-semibold text-indigo-900 dark:text-indigo-200">
+                  Đang chọn {selectedComponentIds.length} linh kiện
+                </p>
+                <input
+                  type="text"
+                  placeholder="Tên nhóm (VD: Khối nguồn 5V)"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  className="w-full rounded-md border border-indigo-200 bg-white px-2 py-1 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-indigo-800 dark:bg-slate-900 dark:text-slate-100"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    groupSelectedComponents(newGroupName.trim() || undefined);
+                    setNewGroupName('');
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-indigo-600 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  <span>Gom nhóm ({selectedComponentIds.length} linh kiện)</span>
+                </button>
+              </div>
+            )}
+
+            {selectedComp.groupId && (() => {
+              const gId = selectedComp.groupId!;
+              const gName = selectedComp.groupName || 'Nhóm linh kiện';
+              const gMembers = components.filter((c) => c.groupId === gId);
+              const memberIds = new Set(gMembers.map((c) => c.id));
+              const gWires = wires.filter(
+                (w) => memberIds.has(w.from.componentId) && memberIds.has(w.to.componentId)
+              );
+              return (
+                <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/40 p-2.5 space-y-2 dark:border-indigo-900/60 dark:bg-indigo-950/30">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-indigo-900 dark:text-indigo-200 truncate">
+                      Nhóm: {gName}
+                    </span>
+                    <span className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400">
+                      {gMembers.length} LK
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => saveGroupTemplate(gId, gName)}
+                      className="inline-flex items-center justify-center gap-1 rounded-md border border-indigo-300 bg-white py-1 text-[10.5px] font-medium text-indigo-700 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 cursor-pointer"
+                      title="Lưu cụm này vào thư viện dùng lại"
+                    >
+                      <Save className="h-3 w-3" />
+                      <span>Lưu</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportGroupToFile({
+                          id: gId,
+                          name: gName,
+                          createdAt: Date.now(),
+                          components: gMembers,
+                          wires: gWires,
+                          junctions: [],
+                        })
+                      }
+                      className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-300 bg-white py-1 text-[10.5px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
+                      title="Xuất JSON nhóm này"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>JSON</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => ungroupComponents(gId)}
+                      className="inline-flex items-center justify-center gap-1 rounded-md border border-red-200 bg-white py-1 text-[10.5px] font-medium text-red-600 hover:bg-red-50 dark:border-red-900/70 dark:bg-slate-900 dark:text-red-400 cursor-pointer"
+                      title="Rã nhóm"
+                    >
+                      <Unlink className="h-3 w-3" />
+                      <span>Rã</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        )}
+
+        {/* Controls for 20 new AC/DC parts */}
+        {selectedComp.type === 'diode_zener' && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-slate-700 dark:text-slate-300">Điện áp Zener (Vz)</span>
+              <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">
+                {props.zenerVoltage ?? 5.1} V
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {ZENER_VOLTAGE_OPTIONS.map((vz) => (
+                <button
+                  key={vz}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { zenerVoltage: vz })}
+                  className={`rounded-md border py-1 font-mono text-[11px] font-medium cursor-pointer ${
+                    (props.zenerVoltage ?? 5.1) === vz
+                      ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {vz}V
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {selectedComp.type === 'reg_78xx' && (
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              Mã IC ổn áp tuyến tính
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {([5, 12] as Array<5 | 12>).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { outputVoltage: v })}
+                  className={`rounded-md border py-1.5 font-mono text-xs font-semibold cursor-pointer ${
+                    (props.outputVoltage ?? 5) === v
+                      ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  LM78{v === 5 ? '05' : '12'} ({v}V)
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {selectedComp.type === 'ic_555' && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-555-freq" className="font-medium text-slate-700 dark:text-slate-300">
+                Tần số xung NE555
+              </label>
+              <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">
+                {(props.oscFreqHz ?? 1).toFixed(1)} Hz
+              </span>
+            </div>
+            <input
+              id="insp-555-freq"
+              type="range"
+              min={0.5}
+              max={10}
+              step={0.5}
+              value={props.oscFreqHz ?? 1}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { oscFreqHz: Number(e.target.value) }, false)
+              }
+              className="w-full accent-sky-600"
+            />
+          </div>
+        )}
+
+        {selectedComp.type === 'mosfet_n' && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-vgs" className="font-medium text-slate-700 dark:text-slate-300">
+                Áp ngưỡng mở cổng Vgs(th)
+              </label>
+              <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">
+                {(props.vgsThreshold ?? 2.0).toFixed(1)} V
+              </span>
+            </div>
+            <input
+              id="insp-vgs"
+              type="range"
+              min={1.0}
+              max={5.0}
+              step={0.5}
+              value={props.vgsThreshold ?? 2.0}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { vgsThreshold: Number(e.target.value) }, false)
+              }
+              className="w-full accent-sky-600"
+            />
+          </div>
+        )}
+
+        {selectedComp.type === 'scr' && (
+          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-slate-700 dark:text-slate-300">Trạng thái chốt SCR</span>
+              <span className={`font-mono font-semibold ${props.latched ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'}`}>
+                {props.latched ? 'ĐÃ CHỐT (ON)' : 'NGẮT (OFF)'}
+              </span>
+            </div>
+            {props.latched && (
+              <button
+                type="button"
+                onClick={() => resetScrLatch(selectedComp.id)}
+                className="w-full rounded-md border border-amber-300 bg-amber-50 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300 cursor-pointer"
+              >
+                Ngắt chốt (Reset Latch)
+              </button>
+            )}
+          </div>
+        )}
+
+        {selectedComp.type === 'fuse' && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-slate-700 dark:text-slate-300">Dòng định danh cầu chì</span>
+              <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">
+                {props.tripCurrent ?? 1} A
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {FUSE_CURRENT_OPTIONS.map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { tripCurrent: a })}
+                  className={`rounded-md border py-1 font-mono text-[11px] font-medium cursor-pointer ${
+                    (props.tripCurrent ?? 1) === a
+                      ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {a}A
+                </button>
+              ))}
+            </div>
+            {props.blown && (
+              <button
+                type="button"
+                onClick={() => replaceFuse(selectedComp.id)}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-red-600 py-1.5 text-xs font-semibold text-white hover:bg-red-700 cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Thay cầu chì mới</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {selectedComp.type === 'rccb' && (
+          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-rccb-leak" className="font-medium text-slate-700 dark:text-slate-300">
+                Dòng rò giả lập (mA)
+              </label>
+              <span className="font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-400">
+                {props.simulatedLeakageMa ?? 0} / {props.leakageThresholdMa ?? 30} mA
+              </span>
+            </div>
+            <input
+              id="insp-rccb-leak"
+              type="range"
+              min={0}
+              max={60}
+              step={2}
+              value={props.simulatedLeakageMa ?? 0}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { simulatedLeakageMa: Number(e.target.value) }, false)
+              }
+              className="w-full accent-amber-500"
+            />
+            <button
+              type="button"
+              onClick={() => testRccb(selectedComp.id)}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-amber-500 py-1.5 text-xs font-semibold text-white hover:bg-amber-600 cursor-pointer"
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              <span>Test RCCB (Ngắt thử)</span>
+            </button>
+            {props.tripped && (
+              <button
+                type="button"
+                onClick={() => updateComponentProperties(selectedComp.id, { tripped: false, closed: true, simulatedLeakageMa: 0 })}
+                className="w-full rounded-md border border-emerald-300 bg-emerald-50 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 cursor-pointer"
+              >
+                Gạt lên lại (Reset RCCB)
+              </button>
+            )}
+          </div>
+        )}
+
+        {selectedComp.type === 'overload_relay' && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-ol-trip" className="font-medium text-slate-700 dark:text-slate-300">
+                Ngưỡng dòng quá tải (A)
+              </label>
+              <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">
+                {(props.tripCurrent ?? 4).toFixed(1)} A
+              </span>
+            </div>
+            <input
+              id="insp-ol-trip"
+              type="range"
+              min={0.5}
+              max={20}
+              step={0.5}
+              value={props.tripCurrent ?? 4}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { tripCurrent: Number(e.target.value) }, false)
+              }
+              className="w-full accent-sky-600"
+            />
+            {props.tripped && (
+              <button
+                type="button"
+                onClick={() => resetOverloadRelay(selectedComp.id)}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-red-600 py-1.5 text-xs font-semibold text-white hover:bg-red-700 cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Reset rơ-le nhiệt</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {selectedComp.type === 'timer_relay' && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-timer-delay" className="font-medium text-slate-700 dark:text-slate-300">
+                Thời gian trễ (ON-delay)
+              </label>
+              <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">
+                {(props.delaySeconds ?? 2).toFixed(1)} s
+              </span>
+            </div>
+            <input
+              id="insp-timer-delay"
+              type="range"
+              min={0.5}
+              max={10}
+              step={0.5}
+              value={props.delaySeconds ?? 2}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { delaySeconds: Number(e.target.value) }, false)
+              }
+              className="w-full accent-sky-600"
+            />
+            <div className="grid grid-cols-4 gap-1">
+              {[5, 12, 24, 220].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { coilVoltage: v })}
+                  className={`rounded-md border py-1 font-mono text-[10.5px] font-medium cursor-pointer ${
+                    (props.coilVoltage ?? 220) === v
+                      ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {v}V
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {selectedComp.type === 'limit_switch' && (
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              Trạng thái cần gạt hành trình
+            </span>
+            <button
+              type="button"
+              onClick={() => updateComponentProperties(selectedComp.id, { closed: !props.closed })}
+              className={`w-full rounded-lg border py-2 text-xs font-semibold cursor-pointer ${
+                props.closed
+                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                  : 'border-slate-300 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+              }`}
+            >
+              {props.closed ? 'Đang bị chạm (NO đóng, NC mở)' : 'Trạng thái thường (NC đóng, NO mở)'}
+            </button>
+          </div>
+        )}
+
+        {selectedComp.type === 'ntc' && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="insp-ntc-temp" className="font-medium text-slate-700 dark:text-slate-300">
+                Nhiệt độ môi trường
+              </label>
+              <span className="font-mono font-semibold text-orange-600 dark:text-orange-400">
+                {props.temperatureC ?? 25} °C
+              </span>
+            </div>
+            <input
+              id="insp-ntc-temp"
+              type="range"
+              min={-10}
+              max={120}
+              step={1}
+              value={props.temperatureC ?? 25}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { temperatureC: Number(e.target.value) }, false)
+              }
+              className="w-full accent-orange-500"
+            />
+            <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+              Điện trở ước tính: {formatResistance(getNtcResistance(props.temperatureC ?? 25))}
+            </p>
+          </div>
+        )}
+
+        {/* Live Simulation Readout */}
+        {isSimulating && simComp && selectedComp.type !== 'breadboard' && (
+          <div className="border-t border-slate-200 pt-3.5 dark:border-slate-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Thông số trực tiếp
+              </span>
+              {statusInfo && (
+                <span className={`text-[11px] font-semibold ${statusInfo.className}`}>
+                  {statusInfo.text}
+                </span>
+              )}
+            </div>
+            <div className="space-y-1 text-xs font-mono tabular-nums">
+              {selectedComp.type === 'npn' && simComp.bjtCurrents ? (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">I_B (Base):</span>
+                    <span>{formatCurrent(simComp.bjtCurrents.ib)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">I_C (Collector):</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{formatCurrent(simComp.bjtCurrents.ic)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">I_E (Emitter):</span>
+                    <span>{formatCurrent(simComp.bjtCurrents.ie)}</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Dòng điện (I):</span>
+                    <span className="font-medium text-slate-900 dark:text-white">
+                      {formatCurrent(Math.abs(simComp.current))}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Sụt áp (ΔV):</span>
+                    <span className="font-medium text-slate-900 dark:text-white">
+                      {formatVoltage(simComp.voltageDrop)}
+                    </span>
+                  </div>
+                  {selectedComp.type === 'capacitor' && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Áp tích trữ (Vc):</span>
+                      <span className="font-medium text-sky-700 dark:text-sky-400">
+                        {formatVoltage(simComp.capacitorVoltage ?? 0)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Công suất (P):</span>
+                    <span
+                      className={`font-medium ${
+                        simComp.thermalState === 'overheated' || simComp.thermalState === 'burned'
+                          ? 'text-red-600 dark:text-red-400 font-semibold'
+                          : 'text-slate-900 dark:text-white'
+                      }`}
+                    >
+                      {simComp.power >= 1000
+                        ? `${(simComp.power / 1000).toFixed(2)} kW`
+                        : simComp.power >= 1
+                          ? `${simComp.power.toFixed(2)} W`
+                          : `${(simComp.power * 1000).toFixed(1)} mW`}
+                      {(() => {
+                        const lim = simComp.ratedPowerLimit ?? getDefaultRatedPower(selectedComp);
+                        if (!lim || selectedComp.type.startsWith('battery_')) return '';
+                        return ` / ${lim < 1 ? lim.toFixed(2) : lim}W`;
+                      })()}
+                    </span>
+                  </div>
+                </>
+              )}
+              {Object.keys(simComp.pinVoltages).length > 0 && (
+                <div className="pt-1 border-t border-slate-100 dark:border-slate-800/80 space-y-1">
+                  {Object.entries(simComp.pinVoltages).map(([pin, v]) => (
+                    <div key={pin} className="flex justify-between text-[11px]">
+                      <span className="text-slate-500">Chân {pin}:</span>
+                      <span className="text-slate-700 dark:text-slate-300">{formatVoltage(v)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            {(selectedComp.type === 'multimeter' ||
+              selectedComp.type === 'capacitor' ||
+              selectedComp.type === 'ac_source_1p' ||
+              selectedComp.type === 'ac_lamp' ||
+              selectedComp.type === 'mcu' ||
+              selectedComp.type === 'ldr' ||
+              selectedComp.type === 'ultrasonic' ||
+              selectedComp.type === 'rf_tx' ||
+              selectedComp.type === 'rf_rx' ||
+              selectedComp.type === 'motor_dc' ||
+              selectedComp.type === 'servo') && (
+              <SignalScope
+                label={
+                  selectedComp.type === 'ac_source_1p' || selectedComp.type === 'ac_lamp'
+                    ? 'Sóng AC 50Hz'
+                    : selectedComp.type === 'ultrasonic'
+                      ? 'Tín hiệu ECHO'
+                      : selectedComp.type === 'rf_rx'
+                        ? 'Ngõ ra giải mã OUT'
+                        : selectedComp.type === 'capacitor'
+                          ? 'Áp tụ Vc'
+                          : selectedComp.type === 'ldr'
+                            ? 'Ánh sáng hiệu dụng'
+                            : selectedComp.type === 'servo'
+                              ? 'Góc Servo'
+                              : 'Biến thiên tín hiệu'
+                }
+                unit={
+                  selectedComp.type === 'ldr'
+                    ? '%'
+                    : selectedComp.type === 'servo'
+                      ? '°'
+                      : selectedComp.type === 'multimeter' && props.mode === 'current'
+                        ? 'mA'
+                        : 'V'
+                }
+                value={
+                  selectedComp.type === 'capacitor'
+                    ? simComp.capacitorVoltage ?? 0
+                    : selectedComp.type === 'ldr'
+                      ? simComp.effectiveLight ?? props.lightLevel ?? 0
+                      : selectedComp.type === 'ultrasonic'
+                        ? (simComp.pinVoltages.echo ?? 0) - (simComp.pinVoltages.gnd ?? 0)
+                        : selectedComp.type === 'rf_rx'
+                          ? (simComp.pinVoltages.out ?? 0) - (simComp.pinVoltages.gnd ?? 0)
+                          : selectedComp.type === 'rf_tx'
+                            ? (simComp.pinVoltages.data ?? 0) - (simComp.pinVoltages.gnd ?? 0)
+                            : selectedComp.type === 'servo'
+                              ? simComp.servoAngle ?? props.servoAngle ?? 90
+                              : selectedComp.type === 'multimeter'
+                                ? simComp.meterValue ?? simComp.voltageDrop
+                                : selectedComp.type === 'mcu'
+                                  ? ((simComp.analogReadA0 ?? 0) / 1023) * 5
+                                  : simComp.voltageDrop
+                }
+                isAc={Boolean(
+                  selectedComp.type === 'ac_source_1p' || selectedComp.type === 'ac_lamp'
+                )}
+                isSimulating={isSimulating}
+              />
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <aside className="hidden md:flex w-72 lg:w-80 shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex border-b border-slate-200 p-1.5 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => setTab('palette')}
+            className={`flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              tab === 'palette'
+                ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white'
+                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            Linh kiện
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('inspector')}
+            className={`flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              tab === 'inspector'
+                ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white'
+                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            Thuộc tính
+          </button>
+        </div>
+        <div className="studio-scroll flex-1 overflow-y-auto p-3.5">
+          {tab === 'palette' ? renderPalette() : renderInspector()}
+        </div>
+      </aside>
+
+      {/* Mobile collapsible bottom drawer */}
+      <div className="md:hidden border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 shrink-0">
+        <div className="flex items-center justify-between px-3 py-2">
+          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+            <button
+              type="button"
+              onClick={() => {
+                setTab('palette');
+                setMobileOpen(true);
+              }}
+              className={`rounded-md px-3 py-1 text-xs font-semibold ${
+                tab === 'palette'
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Linh kiện
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('inspector');
+                setMobileOpen(true);
+              }}
+              className={`rounded-md px-3 py-1 text-xs font-semibold ${
+                tab === 'inspector'
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Thuộc tính
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileOpen((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            aria-expanded={mobileOpen}
+            aria-label={mobileOpen ? 'Thu gọn bảng' : 'Mở rộng bảng'}
+          >
+            <span>{mobileOpen ? 'Thu gọn' : 'Mở bảng'}</span>
+            {mobileOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+          </button>
+        </div>
+        {mobileOpen && (
+          <div className="studio-scroll max-h-[45vh] overflow-y-auto border-t border-slate-200 p-4 dark:border-slate-800">
+            {tab === 'palette' ? renderPalette() : renderInspector()}
+          </div>
+        )}
+      </div>
+    </>
+  );
+};
