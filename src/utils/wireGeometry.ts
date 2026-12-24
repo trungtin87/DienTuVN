@@ -379,3 +379,76 @@ export function computeSmartSnap(
 
   return { point: { x: finalX, y: finalY }, guides };
 }
+
+export interface PolylineProjection {
+  point: Point2D;
+  segmentIndex: number;
+  distance: number;
+}
+
+/**
+ * Chiếu một điểm bất kỳ lên đường gấp khúc polyline gần nhất của dây dẫn.
+ * Giữ điểm nằm chính xác trên đoạn ngang/dọc và làm tròn tọa độ theo lưới trên trục của đoạn.
+ */
+export function projectPointToPolyline(
+  pt: Point2D,
+  polyline: Point2D[],
+  snapGrid = 10
+): PolylineProjection | null {
+  if (polyline.length < 2) return null;
+  let best: PolylineProjection | null = null;
+  for (let i = 0; i < polyline.length - 1; i++) {
+    const a = polyline[i];
+    const b = polyline[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-6) continue;
+    const tRaw = ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lenSq;
+    const t = Math.max(0, Math.min(1, tRaw));
+    let px = a.x + t * dx;
+    let py = a.y + t * dy;
+
+    if (Math.abs(a.y - b.y) < 0.8) {
+      // Đoạn ngang: giữ nguyên Y, snap X theo lưới nhưng không vượt quá đầu mút
+      const minX = Math.min(a.x, b.x);
+      const maxX = Math.max(a.x, b.x);
+      const sx = Math.round(px / snapGrid) * snapGrid;
+      px = Math.max(minX, Math.min(maxX, sx));
+      py = a.y;
+    } else if (Math.abs(a.x - b.x) < 0.8) {
+      // Đoạn dọc: giữ nguyên X, snap Y theo lưới nhưng không vượt quá đầu mút
+      const minY = Math.min(a.y, b.y);
+      const maxY = Math.max(a.y, b.y);
+      const sy = Math.round(py / snapGrid) * snapGrid;
+      py = Math.max(minY, Math.min(maxY, sy));
+      px = a.x;
+    }
+
+    const dist = Math.hypot(pt.x - px, pt.y - py);
+    if (!best || dist < best.distance) {
+      best = { point: { x: Math.round(px), y: Math.round(py) }, segmentIndex: i, distance: dist };
+    }
+  }
+  return best;
+}
+
+/**
+ * Tách mảng waypoints của một polyline tại đoạn `segmentIndex` quanh điểm nối `splitPt`.
+ */
+export function splitPolylineWaypoints(
+  polyline: Point2D[],
+  segmentIndex: number,
+  splitPt: Point2D
+): { before: WireWaypoint[]; after: WireWaypoint[] } {
+  if (polyline.length < 2) return { before: [], after: [] };
+  const clampedIdx = Math.max(0, Math.min(polyline.length - 2, segmentIndex));
+  const beforeRaw = [...polyline.slice(0, clampedIdx + 1), splitPt];
+  const afterRaw = [splitPt, ...polyline.slice(clampedIdx + 1)];
+  const beforeClean = simplifyOrthogonalPoints(beforeRaw).slice(1, -1);
+  const afterClean = simplifyOrthogonalPoints(afterRaw).slice(1, -1);
+  return {
+    before: beforeClean.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
+    after: afterClean.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
+  };
+}

@@ -64,7 +64,108 @@ export type ComponentType =
   | 'ultrasonic'
   // Tools
   | 'breadboard'
-  | 'multimeter';
+  | 'breadboard_small'
+  | 'breadboard_large'
+  | 'multimeter'
+  | 'wire_junction'
+  // General (Catalog additions)
+  | 'capacitor_nonpol'
+  // Input & Sensors (Catalog additions)
+  | 'slideswitch'
+  | 'photodiode'
+  | 'ambient_light_sensor'
+  | 'flex_sensor'
+  | 'force_sensor'
+  | 'ir_sensor'
+  | 'ultrasonic_3pin'
+  | 'pir_sensor'
+  | 'soil_moisture_sensor'
+  | 'tilt_sensor'
+  | 'tmp36'
+  | 'gas_sensor'
+  | 'keypad_4x4'
+  | 'dip_switch_dpst'
+  | 'dip_switch_4'
+  | 'dip_switch_6'
+  // Output & Displays (Catalog additions)
+  | 'light_bulb'
+  | 'neopixel'
+  | 'neopixel_ring_12'
+  | 'neopixel_ring_16'
+  | 'neopixel_ring_24'
+  | 'neopixel_strip_4'
+  | 'neopixel_strip_6'
+  | 'neopixel_strip_8'
+  | 'neopixel_strip_10'
+  | 'neopixel_strip_12'
+  | 'neopixel_strip_16'
+  | 'neopixel_strip_20'
+  | 'vibration_motor'
+  | 'motor_dc_encoder'
+  | 'hobby_gearmotor'
+  | 'ir_remote'
+  | 'lcd_16x2_parallel'
+  | 'clock_display_7seg'
+  // Power (Catalog additions)
+  | 'battery_1v5'
+  | 'battery_coin_3v'
+  | 'solar_cell'
+  // Everyday Objects
+  | 'potato_battery'
+  | 'lemon_battery'
+  | 'graphite'
+  | 'pencil'
+  | 'eraser'
+  | 'paperclip'
+  | 'banana'
+  // Microcontrollers
+  | 'microbit'
+  | 'microbit_breakout'
+  | 'arduino_uno'
+  | 'attiny'
+  // Instruments
+  | 'power_supply'
+  | 'function_generator'
+  | 'oscilloscope'
+  // Integrated Circuits
+  | 'ic_556'
+  | 'opamp_741'
+  | 'ic_lm339'
+  | 'ic_lm393'
+  // Power Control
+  | 'nmos_small'
+  | 'pmos_small'
+  | 'mosfet_p'
+  | 'tip120'
+  | 'relay_dpdt'
+  | 'reg_3v3'
+  | 'l293d'
+  // Connectors
+  | 'header_8pin'
+  | 'usb_a'
+  // Logic ICs
+  | 'ic_7400'
+  | 'ic_7402'
+  | 'ic_7408'
+  | 'ic_7432'
+  | 'ic_7486'
+  | 'ic_7404'
+  | 'ic_7414'
+  | 'ic_74132'
+  | 'ic_7410'
+  | 'ic_7411'
+  | 'ic_7427'
+  | 'ic_7420'
+  | 'ic_7421'
+  | 'ic_7473'
+  | 'ic_7474'
+  | 'ic_7475'
+  | 'ic_7493'
+  | 'ic_7483'
+  | 'ic_74595'
+  | 'ic_cd4017'
+  | 'ic_cd4511'
+  | 'ic_pcf8574';
 
 export type LedColor = 'red' | 'green' | 'blue' | 'yellow';
 
@@ -197,6 +298,30 @@ export interface CircuitComponentProperties {
   burned?: boolean;
   /** Vietnamese explanation of why the component burned out */
   burnReason?: string;
+  /** Flex sensor bend angle 0..180 degrees */
+  bendAngle?: number;
+  /** Force sensor applied force 0..10 N */
+  forceN?: number;
+  /** PIR sensor motion detected state */
+  motionDetected?: boolean;
+  /** Soil moisture percentage 0..100 */
+  soilMoisture?: number;
+  /** Tilt sensor tilted state */
+  tilted?: boolean;
+  /** Gas sensor concentration percentage 0..100 */
+  gasLevel?: number;
+  /** Slide switch position (0 = T1, 1 = T2) */
+  switchPos?: 0 | 1;
+  /** DIP switch channel closed states */
+  dipStates?: boolean[];
+  /** Currently pressed key label on Keypad 4x4 (e.g. '1', 'A', '*') */
+  activeKey?: string;
+  /** Function generator waveform type */
+  waveform?: 'sine' | 'square' | 'triangle';
+  /** NeoPixel display color hex */
+  pixelColor?: string;
+  /** 4-digit 7-seg clock display value (e.g. '1234') */
+  displayText?: string;
 }
 
 export interface CircuitComponent {

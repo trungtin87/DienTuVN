@@ -1,4 +1,11 @@
 import { cAbs, solveAcDomain } from './acSolver';
+import {
+  extractCatalogResult,
+  getCatalogBatteryPins,
+  getCatalogBatteryVoltage,
+  isCatalogBattery,
+  stampCatalogComponent,
+} from './catalogSolver';
 import { getLdrResistance, getPinKey, LED_COLOR_MAP } from './componentMeta';
 import {
   computeOpticalLinks,
@@ -352,6 +359,22 @@ function solveFixedTopology(
           rInt: R_BATTERY_INT,
           kind: 'battery',
         });
+      }
+    } else if (isCatalogBattery(comp)) {
+      const batPins = getCatalogBatteryPins(comp);
+      if (batPins) {
+        const nPos = graph.pinToNode[getPinKey(comp.id, batPins[0])];
+        const nNeg = graph.pinToNode[getPinKey(comp.id, batPins[1])];
+        if (nPos !== undefined && nNeg !== undefined) {
+          pushVs({
+            compId: comp.id,
+            nPos,
+            nNeg,
+            voltage: getCatalogBatteryVoltage(comp),
+            rInt: R_BATTERY_INT,
+            kind: 'battery',
+          });
+        }
       }
     } else if (
       (comp.type === 'led' || comp.type === 'diode' || comp.type === 'diode_schottky') &&
@@ -1055,6 +1078,7 @@ function solveFixedTopology(
         break;
       }
       default:
+        stampCatalogComponent(comp, graph, stampConductance);
         break;
     }
   }
@@ -2804,6 +2828,12 @@ export function solveCircuitSinglePass(
         status: powered ? 'ok' : 'off',
         distanceCm: distCm,
       };
+    } else {
+      const cat = extractCatalogResult(comp, pinVoltages, solved.sourceCurrents, addInjection);
+      if (cat) {
+        componentResults[comp.id] = cat.result;
+        totalCurrent += cat.addedSourceCurrent;
+      }
     }
   }
 

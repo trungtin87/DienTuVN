@@ -12,6 +12,7 @@ import {
   findSegmentCrossings,
   getWirePolylinePoints,
   moveOrthogonalSegment,
+  projectPointToPolyline,
   type AlignmentGuide,
   type Point2D,
 } from '../../utils/wireGeometry';
@@ -62,6 +63,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
     moveComponent,
     moveGroup,
     addWire,
+    insertJunctionOnWire,
+    connectWireToWirePoint,
     updateWireWaypoints,
     toggleJunction,
     toggleSwitch,
@@ -76,6 +79,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
   const [view, setView] = useState<ViewBox>({ x: 0, y: 0, zoom: 1 });
   const [cursorWorld, setCursorWorld] = useState<{ x: number; y: number } | null>(null);
   const [hoveredPin, setHoveredPin] = useState<string | null>(null);
+  const [hoveredWireSnap, setHoveredWireSnap] = useState<{ wireId: string; x: number; y: number } | null>(null);
   const [smartGuides, setSmartGuides] = useState<AlignmentGuide[]>([]);
   const [dragState, setDragState] = useState<{
     kind: 'component' | 'pan' | 'waypoint' | 'segment';
@@ -154,7 +158,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
   const snapReferencePoints = useMemo(() => {
     const pts: Point2D[] = [];
     for (const c of components) {
-      if (c.type === 'breadboard') continue;
+      if (c.type === 'breadboard' || c.type === 'breadboard_small' || c.type === 'breadboard_large' || c.type === 'wire_junction') continue;
       const def = COMPONENT_DEFS[c.type];
       if (!def) continue;
       for (const p of def.pins) {
@@ -462,6 +466,57 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
     );
   };
 
+  const handleWireHoverPoint = useCallback(
+    (wireId: string, clientX: number, clientY: number) => {
+      if (!pendingWireFrom) {
+        if (hoveredWireSnap) setHoveredWireSnap(null);
+        return;
+      }
+      const poly = polylineMap[wireId];
+      if (!poly || poly.length < 2) return;
+      const world = screenToWorld(clientX, clientY);
+      const proj = projectPointToPolyline(world, poly, GRID_SIZE / 2);
+      if (proj && proj.distance <= 18) {
+        setHoveredWireSnap({ wireId, x: proj.point.x, y: proj.point.y });
+      } else {
+        setHoveredWireSnap(null);
+      }
+    },
+    [hoveredWireSnap, pendingWireFrom, polylineMap, screenToWorld]
+  );
+
+  const handleWirePointClick = useCallback(
+    (e: React.MouseEvent, wireId: string, clientX: number, clientY: number) => {
+      if (!pendingWireFrom) return;
+      e.stopPropagation();
+      const poly = polylineMap[wireId];
+      const world = screenToWorld(clientX, clientY);
+      const proj = poly ? projectPointToPolyline(world, poly, GRID_SIZE / 2) : null;
+      const pt = proj ? proj.point : { x: snapToGrid(world.x), y: snapToGrid(world.y) };
+      connectWireToWirePoint(
+        pendingWireFrom,
+        wireId,
+        pt.x,
+        pt.y,
+        pendingWaypoints.length > 0 ? pendingWaypoints : undefined
+      );
+      setHoveredWireSnap(null);
+    },
+    [connectWireToWirePoint, pendingWaypoints, pendingWireFrom, polylineMap, screenToWorld]
+  );
+
+  const handleWireDoubleClick = useCallback(
+    (e: React.MouseEvent, wireId: string, clientX: number, clientY: number) => {
+      e.stopPropagation();
+      const world = screenToWorld(clientX, clientY);
+      const poly = polylineMap[wireId];
+      const proj = poly ? projectPointToPolyline(world, poly, GRID_SIZE / 2) : null;
+      const pt = proj ? proj.point : { x: snapToGrid(world.x), y: snapToGrid(world.y) };
+      insertJunctionOnWire(wireId, pt.x, pt.y, true);
+    },
+    [insertJunctionOnWire, polylineMap, screenToWorld]
+  );
+
   const handleWaypointPointerDown = (e: React.PointerEvent, wireId: string, wpIndex: number) => {
     if (e.button !== 0) return;
     const wire = wires.find((w) => w.id === wireId);
@@ -570,7 +625,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
     if (!comp) return null;
     const start = getPinWorldPosition(comp, pendingWireFrom.pin);
     if (!start) return null;
-    const endPt = { x: snapToGrid(cursorWorld.x), y: snapToGrid(cursorWorld.y) };
+    const endPt = hoveredWireSnap
+      ? { x: hoveredWireSnap.x, y: hoveredWireSnap.y }
+      : { x: snapToGrid(cursorWorld.x), y: snapToGrid(cursorWorld.y) };
     if (pendingWaypoints.length > 0) {
       return pointsToRoundedPath(buildWaypointPoints([start, ...pendingWaypoints, endPt]));
     }
@@ -579,7 +636,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
       dirX: 0,
       dirY: 0,
     });
-  }, [componentsById, cursorWorld, pendingWaypoints, pendingWireFrom]);
+  }, [componentsById, cursorWorld, hoveredWireSnap, pendingWaypoints, pendingWireFrom]);
 
   const zoomPercent = Math.round(view.zoom * 100);
   const warningsCount = simulationResult?.warnings.length ?? 0;
@@ -658,6 +715,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
                 isSimulating={isSimulating}
                 simResult={simulationResult?.wires[wire.id]}
                 onSelect={(id) => setSelection({ kind: 'wire', id })}
+                isWiringMode={Boolean(pendingWireFrom)}
+                onWireHoverPoint={handleWireHoverPoint}
+                onWireHoverLeave={(id) => {
+                  if (hoveredWireSnap?.wireId === id) setHoveredWireSnap(null);
+                }}
+                onWirePointClick={handleWirePointClick}
+                onWireDoubleClick={handleWireDoubleClick}
                 onWaypointPointerDown={handleWaypointPointerDown}
                 onWaypointDoubleClick={handleWaypointDoubleClick}
                 onInsertWaypoint={handleInsertWaypoint}
@@ -738,6 +802,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
           </g>
 
           {/* Pending wire preview & placed manual bend points */}
+          {hoveredWireSnap && pendingWireFrom && (
+            <g className="pointer-events-none" transform={`translate(${hoveredWireSnap.x}, ${hoveredWireSnap.y})`}>
+              <circle r={11} fill="#0284c7" fillOpacity={0.22} />
+              <circle r={5.5} fill="#0284c7" stroke="#ffffff" strokeWidth={2} />
+            </g>
+          )}
           {pendingPreviewPath && (
             <g className="pointer-events-none">
               <path
@@ -849,6 +919,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
                     simRes &&
                     comp.type !== 'multimeter' &&
                     comp.type !== 'breadboard' &&
+                    comp.type !== 'breadboard_small' &&
+                    comp.type !== 'breadboard_large' &&
+                    comp.type !== 'wire_junction' &&
+                    comp.type !== 'oscilloscope' &&
                     comp.type !== 'mcu' &&
                     comp.type !== 'lcd_16x2' &&
                     comp.type !== 'ac_source_1p' &&
@@ -1060,8 +1134,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
                         (w.from.componentId === comp.id && w.from.pin === pin.id) ||
                         (w.to.componentId === comp.id && w.to.pin === pin.id)
                     );
-                    const isBreadboard = comp.type === 'breadboard';
-                    const isMcu = comp.type === 'mcu';
+                    const isBreadboard =
+                      comp.type === 'breadboard' ||
+                      comp.type === 'breadboard_small' ||
+                      comp.type === 'breadboard_large';
+                    const isJunction = comp.type === 'wire_junction';
+                    const isMcu = comp.type === 'mcu' || comp.type === 'arduino_uno';
                     const shortLabel =
                       pin.id === 'anode' ? 'A' : pin.id === 'cathode' ? 'K' : pin.label;
                     const labelX = Math.abs(pos.dirX) > 0 ? 0 : 12;
@@ -1080,10 +1158,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
                         tabIndex={isBreadboard ? -1 : 0}
                         aria-label={`Chân ${pin.label} của ${comp.properties.label || comp.id}`}
                       >
-                        <circle r={isBreadboard ? 7 : 13} fill="transparent" />
+                        <circle r={isBreadboard ? 7 : isJunction ? 12 : 13} fill="transparent" />
                         {(isHovered || isSource) && (
                           <circle
-                            r={isBreadboard ? 7 : 10}
+                            r={isBreadboard ? 7 : isJunction ? 9 : 10}
                             fill={isSource ? '#0284c7' : '#38bdf8'}
                             fillOpacity={0.32}
                           />
@@ -1094,22 +1172,28 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
                               ? isHovered || isSource
                                 ? 4.5
                                 : 3.2
-                              : isHovered || isSource
-                                ? 6
-                                : 5
+                              : isJunction
+                                ? isHovered || isSource
+                                  ? 6.5
+                                  : 5.2
+                                : isHovered || isSource
+                                  ? 6
+                                  : 5
                           }
                           className={
                             isSource
                               ? 'fill-sky-500 stroke-white dark:stroke-slate-900'
-                              : isWireConnected
-                                ? 'fill-slate-800 dark:fill-slate-100 stroke-white dark:stroke-slate-900'
-                                : isBreadboard
-                                  ? 'fill-slate-700 stroke-slate-400'
-                                  : 'fill-white dark:fill-slate-900 stroke-sky-600 dark:stroke-sky-400'
+                              : isJunction
+                                ? 'fill-slate-900 dark:fill-slate-100 stroke-white dark:stroke-slate-900'
+                                : isWireConnected
+                                  ? 'fill-slate-800 dark:fill-slate-100 stroke-white dark:stroke-slate-900'
+                                  : isBreadboard
+                                    ? 'fill-slate-700 stroke-slate-400'
+                                    : 'fill-white dark:fill-slate-900 stroke-sky-600 dark:stroke-sky-400'
                           }
-                          strokeWidth={isBreadboard ? 1 : 2}
+                          strokeWidth={isBreadboard ? 1 : isJunction ? 1.8 : 2}
                         />
-                        {((!isBreadboard && !isMcu && showPinLabels) || isHovered) && (
+                        {((!isBreadboard && !isMcu && !isJunction && showPinLabels) || (isHovered && !isJunction)) && (
                           <text
                             x={labelX}
                             y={labelY}
@@ -1265,7 +1349,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
       {/* Pending wire banner hint */}
       {pendingWireFrom && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-sm whitespace-nowrap">
-          Nhấn vùng trống để đặt điểm bẻ góc · Backspace lùi điểm · Esc/chuột phải hủy
+          Nhấn lên dây để tạo nút nối · Nhấn vùng trống để đặt điểm bẻ góc · Backspace lùi điểm · Esc/chuột phải hủy
         </div>
       )}
 

@@ -17,7 +17,14 @@ interface Rect {
 }
 
 function getComponentBodyRect(comp: CircuitComponent, pad = 12): Rect | null {
-  if (comp.type === 'breadboard') return null;
+  if (
+    comp.type === 'breadboard' ||
+    comp.type === 'breadboard_small' ||
+    comp.type === 'breadboard_large' ||
+    comp.type === 'wire_junction'
+  ) {
+    return null;
+  }
   const def = COMPONENT_DEFS[comp.type];
   if (!def) return null;
   const rad = ((comp.rotation % 180) + 180) % 180;
@@ -284,6 +291,11 @@ interface WireRendererProps {
   isSimulating: boolean;
   simResult?: WireSimulationResult;
   onSelect: (wireId: string) => void;
+  isWiringMode?: boolean;
+  onWireHoverPoint?: (wireId: string, clientX: number, clientY: number) => void;
+  onWireHoverLeave?: (wireId: string) => void;
+  onWirePointClick?: (e: React.MouseEvent, wireId: string, clientX: number, clientY: number) => void;
+  onWireDoubleClick?: (e: React.MouseEvent, wireId: string, clientX: number, clientY: number) => void;
   onWaypointPointerDown?: (e: React.PointerEvent, wireId: string, wpIndex: number) => void;
   onWaypointDoubleClick?: (e: React.MouseEvent, wireId: string, wpIndex: number) => void;
   onInsertWaypoint?: (e: React.PointerEvent, wireId: string, insertIndex: number, pt: Point) => void;
@@ -299,6 +311,11 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
   isSimulating,
   simResult,
   onSelect,
+  isWiringMode = false,
+  onWireHoverPoint,
+  onWireHoverLeave,
+  onWirePointClick,
+  onWireDoubleClick,
   onWaypointPointerDown,
   onWaypointDoubleClick,
   onInsertWaypoint,
@@ -356,14 +373,32 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
 
   return (
     <g
-      className="cursor-pointer"
+      className={isWiringMode ? 'cursor-crosshair' : 'cursor-pointer'}
       onClick={(e) => {
         e.stopPropagation();
+        if (isWiringMode && onWirePointClick) {
+          onWirePointClick(e, wire.id, e.clientX, e.clientY);
+          return;
+        }
         onSelect(wire.id);
       }}
+      onDoubleClick={(e) => {
+        if (onWireDoubleClick) {
+          e.stopPropagation();
+          onWireDoubleClick(e, wire.id, e.clientX, e.clientY);
+        }
+      }}
+      onPointerMove={(e) => {
+        if (isWiringMode && onWireHoverPoint) {
+          onWireHoverPoint(wire.id, e.clientX, e.clientY);
+        }
+      }}
+      onPointerLeave={() => {
+        if (onWireHoverLeave) onWireHoverLeave(wire.id);
+      }}
     >
-      {/* Generous invisible hit area for easy selection */}
-      <path d={d} fill="none" stroke="transparent" strokeWidth={14} strokeLinecap="round" strokeLinejoin="round" />
+      {/* Generous invisible hit area for easy selection & wire-tapping */}
+      <path d={d} fill="none" stroke="transparent" strokeWidth={16} strokeLinecap="round" strokeLinejoin="round" />
 
       {/* Warm/Overheat thermal glow halo */}
       {isHot && (
@@ -407,7 +442,8 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
       />
 
       {/* Interactive invisible orthogonal segment drag handles */}
-      {polyPts.length >= 2 &&
+      {!isWiringMode &&
+        polyPts.length >= 2 &&
         onSegmentPointerDown &&
         polyPts.slice(0, -1).map((a, segIdx) => {
           const b = polyPts[segIdx + 1];

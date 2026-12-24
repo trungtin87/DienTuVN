@@ -57,6 +57,7 @@ import type {
 } from '../../engine/types';
 import { useCircuitStore } from '../../store/useCircuitStore';
 import { exportGroupToFile } from '../../utils/storage';
+import { getWirePolylinePoints } from '../../utils/wireGeometry';
 import { ExtraMiniPartIcon } from '../parts/ExtraPartSymbol';
 import { SignalScope } from './SignalScope';
 
@@ -440,6 +441,7 @@ export const RightPanel: React.FC = () => {
     updateWireColor,
     updateWireGauge,
     updateWireWaypoints,
+    insertJunctionOnWire,
     replaceComponent,
     replaceFuse,
     resetOverloadRelay,
@@ -843,8 +845,26 @@ export const RightPanel: React.FC = () => {
                 Tự động xếp dây
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                const compsById: Record<string, (typeof components)[number]> = {};
+                for (const c of components) compsById[c.id] = c;
+                const poly = getWirePolylinePoints(selectedWire, compsById);
+                if (poly.length >= 2) {
+                  const midIdx = Math.floor((poly.length - 1) / 2);
+                  const mx = (poly[midIdx].x + poly[midIdx + 1].x) / 2;
+                  const my = (poly[midIdx].y + poly[midIdx + 1].y) / 2;
+                  insertJunctionOnWire(selectedWire.id, mx, my, false);
+                  showToast('Đã tạo nút nối giữa dây!', 'success');
+                }
+              }}
+              className="w-full rounded-lg border border-sky-200 bg-sky-50 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60 cursor-pointer"
+            >
+              + Tạo nút nối trên dây
+            </button>
             <p className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-              Kéo thẳng đoạn dây để dời ngang/dọc. Nhấn vào giao điểm giữa 2 dây để đổi cầu nhảy ↔ chấm nối điện.
+              Khi đang kéo dây, nhấn trực tiếp lên dây khác để nối nhánh T. Nhấn đúp vào dây để đặt nút nối mới. Kéo thẳng đoạn dây để dời ngang/dọc.
             </p>
           </div>
           {isSimulating && simWire && (

@@ -6,6 +6,7 @@ import type {
   ComponentSimulationResult,
   ComponentType,
 } from '../../engine/types';
+import { CatalogMiniPartIcon, CatalogPartSymbol } from './CatalogPartSymbol';
 
 interface ExtraPartSymbolProps {
   component: CircuitComponent;
@@ -417,7 +418,14 @@ export const ExtraPartSymbol: React.FC<ExtraPartSymbolProps> = ({
     }
 
     default:
-      return null;
+      return (
+        <CatalogPartSymbol
+          component={component}
+          simResult={simResult}
+          isSimulating={isSimulating}
+          onToggleSwitch={onToggleSwitch}
+        />
+      );
   }
 };
 
@@ -689,6 +697,6 @@ export const ExtraMiniPartIcon: React.FC<{ type: ComponentType }> = ({ type }) =
         </svg>
       );
     default:
-      return null;
+      return <CatalogMiniPartIcon type={type} />;
   }
 };

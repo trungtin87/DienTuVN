@@ -1,3 +1,4 @@
+import { CATALOG_COMPONENT_DEFS } from './componentMetaCatalog';
 import { EXTRA_COMPONENT_DEFS } from './componentMetaExtra';
 import type {
   CircuitComponent,
@@ -9,9 +10,17 @@ import type {
 
 export type PaletteCategory =
   | 'basic'
-  | 'semi'
-  | 'logic'
+  | 'input'
   | 'output'
+  | 'power'
+  | 'everyday'
+  | 'breadboards'
+  | 'mcu'
+  | 'instruments'
+  | 'ic'
+  | 'semi'
+  | 'connectors'
+  | 'logic'
   | 'ac_power'
   | 'ac_loads'
   | 'wireless'
@@ -131,6 +140,7 @@ export function getBreadboardInternalGroups(): string[][] {
 
 export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
   ...EXTRA_COMPONENT_DEFS,
+  ...CATALOG_COMPONENT_DEFS,
   // ===== CƠ BẢN & NGUỒN DC =====
   battery_9v: {
     type: 'battery_9v',
@@ -895,58 +905,210 @@ export const PALETTE_GROUPS: Array<{
 }> = [
   {
     id: 'basic',
-    title: 'Cơ bản',
+    title: '1. Linh kiện cơ bản',
+    items: [
+      'resistor',
+      'capacitor_nonpol',
+      'capacitor',
+      'diode',
+      'diode_zener',
+      'inductor',
+      'wire_junction',
+    ],
+  },
+  {
+    id: 'input',
+    title: '2. Đầu vào & Cảm biến',
+    items: [
+      'push_button',
+      'switch',
+      'potentiometer',
+      'slideswitch',
+      'ldr',
+      'photodiode',
+      'ambient_light_sensor',
+      'flex_sensor',
+      'force_sensor',
+      'ir_sensor',
+      'ultrasonic_3pin',
+      'ultrasonic',
+      'pir_sensor',
+      'soil_moisture_sensor',
+      'tilt_sensor',
+      'tmp36',
+      'ntc',
+      'gas_sensor',
+      'keypad_4x4',
+      'dip_switch_dpst',
+      'dip_switch_4',
+      'dip_switch_6',
+      'limit_switch',
+    ],
+  },
+  {
+    id: 'output',
+    title: '3. Đầu ra & Hiển thị',
+    items: [
+      'led',
+      'led_rgb',
+      'light_bulb',
+      'neopixel',
+      'neopixel_ring_12',
+      'neopixel_ring_16',
+      'neopixel_ring_24',
+      'neopixel_strip_4',
+      'neopixel_strip_6',
+      'neopixel_strip_8',
+      'neopixel_strip_10',
+      'neopixel_strip_12',
+      'neopixel_strip_16',
+      'neopixel_strip_20',
+      'vibration_motor',
+      'motor_dc',
+      'motor_dc_encoder',
+      'servo',
+      'hobby_gearmotor',
+      'buzzer',
+      'ir_remote',
+      'led_7seg',
+      'lcd_16x2_parallel',
+      'lcd_16x2',
+      'clock_display_7seg',
+    ],
+  },
+  {
+    id: 'power',
+    title: '4. Nguồn điện',
     items: [
       'battery_9v',
       'battery_aa',
-      'resistor',
-      'led',
-      'switch',
-      'push_button',
-      'potentiometer',
-      'ldr',
-      'capacitor',
+      'battery_1v5',
+      'battery_coin_3v',
+      'solar_cell',
+    ],
+  },
+  {
+    id: 'everyday',
+    title: '5. Vật dụng hằng ngày',
+    items: [
+      'potato_battery',
+      'lemon_battery',
+      'graphite',
+      'pencil',
+      'eraser',
+      'paperclip',
+      'banana',
+    ],
+  },
+  {
+    id: 'breadboards',
+    title: '6. Bo mạch thử nghiệm',
+    items: [
+      'breadboard_large',
+      'breadboard_small',
       'breadboard',
+    ],
+  },
+  {
+    id: 'mcu',
+    title: '7. Vi điều khiển',
+    items: [
+      'mcu',
+      'microbit',
+      'microbit_breakout',
+      'arduino_uno',
+      'attiny',
+    ],
+  },
+  {
+    id: 'instruments',
+    title: '8. Thiết bị đo & Nguồn',
+    items: [
       'multimeter',
+      'power_supply',
+      'function_generator',
+      'oscilloscope',
+    ],
+  },
+  {
+    id: 'ic',
+    title: '9. Mạch tích hợp (IC)',
+    items: [
+      'ic_555',
+      'ic_556',
+      'opamp_741',
+      'ic_lm339',
+      'ic_lm393',
+      'optocoupler',
     ],
   },
   {
     id: 'semi',
-    title: 'Bán dẫn',
+    title: '10. Điều khiển công suất & Bán dẫn',
     items: [
-      'diode',
-      'diode_zener',
-      'diode_schottky',
-      'bridge_rectifier',
       'npn',
       'pnp',
+      'nmos_small',
+      'pmos_small',
       'mosfet_n',
-      'optocoupler',
+      'mosfet_p',
+      'tip120',
+      'diode_schottky',
+      'bridge_rectifier',
       'scr',
       'triac',
+      'relay',
+      'relay_dpdt',
+      'reg_78xx',
+      'reg_3v3',
+      'l293d',
+    ],
+  },
+  {
+    id: 'connectors',
+    title: '11. Đầu nối',
+    items: [
+      'header_8pin',
+      'usb_a',
     ],
   },
   {
     id: 'logic',
-    title: 'IC & Logic',
+    title: '12. IC cổng logic & Số học',
     items: [
-      'mcu',
-      'reg_78xx',
-      'ic_555',
       'logic_and',
       'logic_or',
       'logic_not',
       'logic_nand',
       'logic_nor',
       'logic_xor',
-      'led_rgb',
-      'led_7seg',
-      'lcd_16x2',
+      'ic_7400',
+      'ic_7402',
+      'ic_7408',
+      'ic_7432',
+      'ic_7486',
+      'ic_7404',
+      'ic_7414',
+      'ic_74132',
+      'ic_7410',
+      'ic_7411',
+      'ic_7427',
+      'ic_7420',
+      'ic_7421',
+      'ic_7473',
+      'ic_7474',
+      'ic_7475',
+      'ic_7493',
+      'ic_7483',
+      'ic_74595',
+      'ic_cd4017',
+      'ic_cd4511',
+      'ic_pcf8574',
     ],
   },
   {
     id: 'ac_power',
-    title: 'Công nghiệp AC',
+    title: 'Công nghiệp AC & Bảo vệ',
     items: [
       'ac_source_1p',
       'ac_source_3p',
@@ -955,30 +1117,16 @@ export const PALETTE_GROUPS: Array<{
       'fuse',
       'rccb',
       'overload_relay',
-      'relay',
       'contactor',
       'ssr',
       'timer_relay',
       'transformer',
-      'inductor',
       'ac_capacitor',
       'ac_lamp',
       'motor_1p',
       'motor_3p',
-    ],
-  },
-  {
-    id: 'wireless',
-    title: 'Không dây & Cảm biến',
-    items: [
       'rf_tx',
       'rf_rx',
-      'limit_switch',
-      'ntc',
-      'ultrasonic',
-      'motor_dc',
-      'servo',
-      'buzzer',
     ],
   },
 ];

@@ -7,6 +7,11 @@ import {
 import { COMPONENT_DEFS } from '../engine/componentMeta';
 import { DEFAULT_PROJECT } from '../engine/presets';
 import { solveCircuit } from '../engine/solver';
+import {
+  getWirePolylinePoints,
+  projectPointToPolyline,
+  splitPolylineWaypoints,
+} from '../utils/wireGeometry';
 import type {
   CircuitComponent,
   CircuitComponentProperties,
@@ -200,6 +205,14 @@ interface CircuitState {
 
   // Wire & repair manipulation
   addWire: (from: WireEndpoint, to: WireEndpoint, waypoints?: WireWaypoint[]) => boolean;
+  insertJunctionOnWire: (wireId: string, x: number, y: number, startWiring?: boolean) => string | null;
+  connectWireToWirePoint: (
+    from: WireEndpoint,
+    targetWireId: string,
+    x: number,
+    y: number,
+    waypoints?: WireWaypoint[]
+  ) => boolean;
   updateWireColor: (id: string, color: string) => void;
   updateWireGauge: (id: string, gaugeMm2: WireGauge) => void;
   updateWireWaypoints: (id: string, waypoints: WireWaypoint[] | undefined, recordHistory?: boolean) => void;
@@ -324,8 +337,8 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   setProjectName: (name) => {
     const cleaned = name.trim() || 'mach_dien';
     set({ projectName: cleaned });
-    const { components, wires, blocklyState } = get();
-    persist(cleaned, components, wires, blocklyState);
+    const { components, wires, blocklyState, junctions } = get();
+    persist(cleaned, components, wires, blocklyState, junctions);
   },
 
   setTheme: (theme) => {
@@ -347,9 +360,9 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   toggleCodeDrawer: () => set((s) => ({ codeDrawerOpen: !s.codeDrawerOpen })),
 
   setBlocklyState: (blocklyState) => {
-    const { projectName, components, wires, isSimulating } = get();
+    const { projectName, components, wires, isSimulating, junctions } = get();
     set({ blocklyState });
-    persist(projectName, components, wires, blocklyState);
+    persist(projectName, components, wires, blocklyState, junctions);
     if (isSimulating) {
       syncMcuRunnersProgram(components, blocklyState);
     }
@@ -555,10 +568,10 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     set({
       components,
       simulationResult: state.isSimulating
-        ? computeInstantSim(true, components, state.wires)
+        ? computeInstantSim(true, components, state.wires, state.junctions)
         : state.simulationResult,
     });
-    persist(state.projectName, components, state.wires, state.blocklyState);
+    persist(state.projectName, components, state.wires, state.blocklyState, state.junctions);
   },
 
   duplicateComponent: (id) => {
@@ -580,9 +593,9 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     set({
       components,
       selection: { kind: 'component', id: newId },
-      simulationResult: computeInstantSim(state.isSimulating, components, state.wires),
+      simulationResult: computeInstantSim(state.isSimulating, components, state.wires, state.junctions),
     });
-    persist(state.projectName, components, state.wires, state.blocklyState);
+    persist(state.projectName, components, state.wires, state.blocklyState, state.junctions);
   },
 
   updateComponentProperties: (id, patch, recordHistory = true) => {
@@ -613,6 +626,20 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       } else {
         state.updateComponentProperties(id, { closed: !target.properties.closed }, false);
       }
+      return;
+    }
+    if (target.type === 'slideswitch') {
+      const nextPos: 0 | 1 = (target.properties.switchPos ?? 0) === 0 ? 1 : 0;
+      state.updateComponentProperties(id, { switchPos: nextPos }, false);
+      return;
+    }
+    if (target.type === 'tilt_sensor') {
+      const nextTilted = !target.properties.tilted;
+      state.updateComponentProperties(id, { tilted: nextTilted, closed: !nextTilted }, false);
+      return;
+    }
+    if (target.type === 'pir_sensor') {
+      state.updateComponentProperties(id, { motionDetected: !target.properties.motionDetected }, false);
       return;
     }
     state.updateComponentProperties(id, { closed: !target.properties.closed }, false);
@@ -705,10 +732,120 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       pendingWireFrom: null,
       pendingWaypoints: [],
       selection: { kind: 'wire', id },
-      simulationResult: computeInstantSim(state.isSimulating, state.components, wires),
+      simulationResult: computeInstantSim(state.isSimulating, state.components, wires, state.junctions),
     });
-    persist(state.projectName, state.components, wires, state.blocklyState);
+    persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
     return true;
+  },
+
+  insertJunctionOnWire: (wireId, x, y, startWiring = false) => {
+    const state = get();
+    const targetWire = state.wires.find((w) => w.id === wireId);
+    if (!targetWire) return null;
+
+    const compsById: Record<string, CircuitComponent> = {};
+    for (const c of state.components) compsById[c.id] = c;
+    const poly = getWirePolylinePoints(targetWire, compsById);
+    const proj = projectPointToPolyline({ x, y }, poly, GRID_SIZE / 2);
+    const jx = proj ? proj.point.x : Math.round(x / (GRID_SIZE / 2)) * (GRID_SIZE / 2);
+    const jy = proj ? proj.point.y : Math.round(y / (GRID_SIZE / 2)) * (GRID_SIZE / 2);
+
+    // Nếu gần một nút nối có sẵn (<= 14px), tái sử dụng nút nối đó luôn
+    const nearby = state.components.find(
+      (c) => c.type === 'wire_junction' && Math.hypot(c.x - jx, c.y - jy) <= 14
+    );
+    if (nearby) {
+      if (startWiring) {
+        set({ pendingWireFrom: { componentId: nearby.id, pin: 'p' }, pendingWaypoints: [] });
+      }
+      return nearby.id;
+    }
+
+    state.commitHistory();
+    const compIds = new Set(state.components.map((c) => c.id));
+    const juncId = generateId('jnc', compIds);
+    const newJunction: CircuitComponent = {
+      id: juncId,
+      type: 'wire_junction',
+      x: jx,
+      y: jy,
+      rotation: 0,
+      properties: { label: 'J' },
+    };
+
+    const split = proj
+      ? splitPolylineWaypoints(poly, proj.segmentIndex, { x: jx, y: jy })
+      : { before: [], after: [] };
+
+    const wireIds = new Set(state.wires.map((w) => w.id));
+    const w1Id = generateId('wire', wireIds);
+    wireIds.add(w1Id);
+    const w2Id = generateId('wire', wireIds);
+
+    const w1: Wire = {
+      id: w1Id,
+      from: { ...targetWire.from },
+      to: { componentId: juncId, pin: 'p' },
+      color: targetWire.color,
+      ...(targetWire.gaugeMm2 !== undefined ? { gaugeMm2: targetWire.gaugeMm2 } : {}),
+      ...(targetWire.burned ? { burned: true, burnReason: targetWire.burnReason } : {}),
+      ...(split.before.length > 0 ? { waypoints: split.before } : {}),
+    };
+    const w2: Wire = {
+      id: w2Id,
+      from: { componentId: juncId, pin: 'p' },
+      to: { ...targetWire.to },
+      color: targetWire.color,
+      ...(targetWire.gaugeMm2 !== undefined ? { gaugeMm2: targetWire.gaugeMm2 } : {}),
+      ...(targetWire.burned ? { burned: true, burnReason: targetWire.burnReason } : {}),
+      ...(split.after.length > 0 ? { waypoints: split.after } : {}),
+    };
+
+    const nextComponents = [...state.components, newJunction];
+    const nextWires = state.wires.flatMap((w) => (w.id === wireId ? [w1, w2] : [w]));
+    const nextJunctions = state.junctions.map((j) => ({
+      ...j,
+      wireIds: j.wireIds.map((wid) => {
+        if (wid !== wireId) return wid;
+        const dStart = Math.hypot(j.x - (poly[0]?.x ?? jx), j.y - (poly[0]?.y ?? jy));
+        const dSplit = Math.hypot(jx - (poly[0]?.x ?? jx), jy - (poly[0]?.y ?? jy));
+        return dStart <= dSplit ? w1Id : w2Id;
+      }),
+    }));
+
+    set({
+      components: nextComponents,
+      wires: nextWires,
+      junctions: nextJunctions,
+      selection: { kind: 'component', id: juncId },
+      pendingWireFrom: startWiring ? { componentId: juncId, pin: 'p' } : state.pendingWireFrom,
+      pendingWaypoints: startWiring ? [] : state.pendingWaypoints,
+      simulationResult: computeInstantSim(state.isSimulating, nextComponents, nextWires, nextJunctions),
+    });
+    persist(state.projectName, nextComponents, nextWires, state.blocklyState, nextJunctions);
+    return juncId;
+  },
+
+  connectWireToWirePoint: (from, targetWireId, x, y, waypoints) => {
+    const state = get();
+    const targetWire = state.wires.find((w) => w.id === targetWireId);
+    if (!targetWire) return false;
+
+    const juncId = state.insertJunctionOnWire(targetWireId, x, y, false);
+    if (!juncId) return false;
+
+    if (from.componentId === juncId && from.pin === 'p') {
+      set({ pendingWireFrom: null, pendingWaypoints: [] });
+      return false;
+    }
+
+    // Thêm dây mới từ điểm nguồn `from` tới nút nối `juncId:p`
+    const fresh = get();
+    const ok = fresh.addWire(from, { componentId: juncId, pin: 'p' }, waypoints);
+    if (ok) {
+      fresh.showToast('Đã nối dây vào điểm trên dây.', 'success');
+    }
+    return ok;
   },
 
   updateWireColor: (id, color) => {
