@@ -3,12 +3,15 @@ import {
   Code2,
   Download,
   FolderOpen,
+  Grid3X3,
+  Magnet,
   Moon,
   Play,
   Redo2,
   Square,
   Sun,
   Trash2,
+  Type,
   Undo2,
   Upload,
 } from 'lucide-react';
@@ -26,7 +29,13 @@ export const TopToolbar: React.FC = () => {
     history,
     future,
     theme,
+    gridMode,
+    snapToGridEnabled,
+    textPlacementMode,
     setProjectName,
+    setGridMode,
+    setSnapToGridEnabled,
+    setTextPlacementMode,
     toggleSimulation,
     toggleCodeDrawer,
     undo,
@@ -127,10 +136,49 @@ export const TopToolbar: React.FC = () => {
               : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
           }`}
           aria-label="Mở hoặc đóng mã lệnh Blockly"
-          title="Lập trình khối Blockly cho MCU Mini"
+          title="Lập trình khối Blockly cho từng chip hỗ trợ"
         >
           <Code2 className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Mã lệnh</span>
+        </button>
+
+        <div className="hidden lg:flex items-center gap-1 rounded-lg border border-slate-200 p-0.5 dark:border-slate-700">
+          <Grid3X3 className="ml-1 h-3.5 w-3.5 text-slate-400" />
+          <select
+            value={gridMode}
+            onChange={(e) => setGridMode(e.target.value as 'dots' | 'lines' | 'dashed' | 'hidden')}
+            className="rounded-md border-0 bg-transparent px-1 py-1 text-[11px] text-slate-700 outline-none dark:text-slate-200"
+            aria-label="Kiểu lưới"
+          >
+            <option value="dots">Điểm</option>
+            <option value="lines">Vạch liền</option>
+            <option value="dashed">Vạch đứt</option>
+            <option value="hidden">Ẩn</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => setSnapToGridEnabled(!snapToGridEnabled)}
+            className={`rounded-md p-1 ${snapToGridEnabled ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300' : 'text-slate-400'}`}
+            aria-pressed={snapToGridEnabled}
+            title="Bắt dính theo lưới"
+            aria-label="Bắt dính theo lưới"
+          >
+            <Magnet className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={() => setTextPlacementMode(!textPlacementMode)}
+          className={`hidden lg:inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium ${
+            textPlacementMode
+              ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+              : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+          }`}
+          aria-pressed={textPlacementMode}
+          title="Nhấp vùng vẽ để ghi chữ"
+        >
+          <Type className="h-3.5 w-3.5" />
+          <span>Ghi chữ</span>
         </button>
 
         <div className="hidden sm:block h-5 w-px bg-slate-200 dark:bg-slate-700" />

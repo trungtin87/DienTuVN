@@ -361,6 +361,15 @@ export interface WireWaypoint {
   y: number;
 }
 
+export interface CanvasText {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  fontSize: number;
+  color: string;
+}
+
 export interface Wire {
   id: string;
   from: WireEndpoint;
@@ -383,8 +392,12 @@ export interface CircuitProject {
   wires: Wire[];
   /** Optional electrical wire-to-wire junction dots */
   junctions?: WireJunction[];
+  /** Optional text annotations placed directly on the circuit canvas */
+  canvasTexts?: CanvasText[];
   /** Serialized Google Blockly workspace JSON state */
   blocklyState?: Record<string, unknown> | null;
+  /** Blockly workspace JSON states keyed by programmable chip component ID */
+  blocklyStates?: Record<string, Record<string, unknown>>;
 }
 
 export type ComponentStatus =

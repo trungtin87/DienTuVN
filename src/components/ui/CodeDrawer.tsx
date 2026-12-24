@@ -1,10 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
 import * as Vi from 'blockly/msg/vi';
-import { RotateCcw, X } from 'lucide-react';
+import { Maximize2, Minimize2, RotateCcw, X } from 'lucide-react';
 import { DEFAULT_BLINK_BLOCKLY_STATE } from '../../engine/blocklyRuntime';
-import { useCircuitStore } from '../../store/useCircuitStore';
+import { isProgrammableChip, useCircuitStore } from '../../store/useCircuitStore';
+import { COMPONENT_DEFS } from '../../engine/componentMeta';
 
 let blocksRegistered = false;
 
@@ -198,7 +199,11 @@ export const CodeDrawer: React.FC = () => {
     codeDrawerOpen,
     setCodeDrawerOpen,
     blocklyState,
+    blocklyStates,
+    activeMcuId,
     setBlocklyState,
+    setBlocklyStateForMcu,
+    setActiveMcuId,
     theme,
     isSimulating,
     components,
@@ -209,9 +214,11 @@ export const CodeDrawer: React.FC = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
   const loadingRef = useRef(false);
+  const [maximized, setMaximized] = useState(false);
 
-  const firstMcu = components.find((c) => c.type === 'mcu');
-  const mcuSim = firstMcu ? simulationResult?.components[firstMcu.id] : undefined;
+  const programmableChips = components.filter(isProgrammableChip);
+  const activeChip =
+    programmableChips.find((chip) => chip.id === activeMcuId) ?? programmableChips[0] ?? null;
 
   useEffect(() => {
     if (!codeDrawerOpen || !containerRef.current) return;
@@ -244,12 +251,15 @@ export const CodeDrawer: React.FC = () => {
       }
     };
 
-    loadState(blocklyState);
+    const activeState =
+      activeChip ? blocklyStates[activeChip.id] ?? blocklyState : blocklyState;
+    loadState(activeState);
 
     const onChange = (event: Blockly.Events.Abstract) => {
       if (loadingRef.current || event.isUiEvent) return;
       const saved = Blockly.serialization.workspaces.save(ws) as Record<string, unknown>;
-      setBlocklyState(saved);
+      if (activeChip) setBlocklyStateForMcu(activeChip.id, saved);
+      else setBlocklyState(saved);
     };
     ws.addChangeListener(onChange);
 
@@ -267,7 +277,11 @@ export const CodeDrawer: React.FC = () => {
     };
     // Re-init only when opening drawer or changing theme cleanly
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codeDrawerOpen, theme]);
+  }, [codeDrawerOpen, theme, activeChip?.id]);
+
+  useEffect(() => {
+    if (!activeMcuId && programmableChips[0]) setActiveMcuId(programmableChips[0].id);
+  }, [activeMcuId, programmableChips]);
 
   if (!codeDrawerOpen) return null;
 
@@ -278,28 +292,46 @@ export const CodeDrawer: React.FC = () => {
     ws.clear();
     Blockly.serialization.workspaces.load(DEFAULT_BLINK_BLOCKLY_STATE, ws);
     loadingRef.current = false;
-    setBlocklyState(DEFAULT_BLINK_BLOCKLY_STATE);
+    if (activeChip) setBlocklyStateForMcu(activeChip.id, DEFAULT_BLINK_BLOCKLY_STATE);
+    else setBlocklyState(DEFAULT_BLINK_BLOCKLY_STATE);
     showToast('Đã khôi phục chương trình mẫu Blink D2.', 'success');
   };
 
   return (
     <section
       aria-label="Ngăn lập trình khối Blockly"
-      className="relative z-20 flex h-[320px] sm:h-[340px] shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+      className={
+        maximized
+          ? 'fixed right-0 top-12 bottom-0 z-40 flex w-[50vw] min-w-[420px] flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900'
+          : 'relative z-20 flex h-[320px] sm:h-[340px] shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+      }
     >
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-3 dark:border-slate-800">
         <div className="flex min-w-0 items-center gap-3">
           <h2 className="text-xs font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-            Mã lệnh khối (MCU Mini)
+            Mã lệnh khối
           </h2>
-          {isSimulating && firstMcu && (
-            <span className="hidden sm:inline font-mono text-[11px] tabular-nums text-sky-700 dark:text-sky-400 whitespace-nowrap">
-              A0: {mcuSim?.analogReadA0 ?? 0} / 1023
+          {programmableChips.length > 0 ? (
+            <select
+              value={activeChip?.id ?? ''}
+              onChange={(e) => setActiveMcuId(e.target.value)}
+              className="max-w-[220px] rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              aria-label="Chọn chip lập trình"
+            >
+              {programmableChips.map((chip) => (
+                <option key={chip.id} value={chip.id}>
+                  {COMPONENT_DEFS[chip.type]?.shortName ?? chip.type} — {chip.id}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="hidden md:inline text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              Thêm chip hỗ trợ lập trình vào vùng vẽ
             </span>
           )}
-          {!firstMcu && (
-            <span className="hidden md:inline text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              Thêm bo mạch MCU Mini vào vùng vẽ để chạy chương trình
+          {isSimulating && activeChip && (
+            <span className="hidden lg:inline font-mono text-[11px] text-sky-700 dark:text-sky-400 whitespace-nowrap">
+              A0: {simulationResult?.components[activeChip.id]?.analogReadA0 ?? 0} / 1023
             </span>
           )}
         </div>
@@ -312,6 +344,14 @@ export const CodeDrawer: React.FC = () => {
           >
             <RotateCcw className="h-3 w-3" />
             <span>Mẫu Blink</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMaximized((value) => !value)}
+            className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+            aria-label={maximized ? 'Thu nhỏ ngăn lập trình' : 'Mở rộng ngăn lập trình sang bên phải'}
+          >
+            {maximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>
           <button
             type="button"

@@ -43,6 +43,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
     components,
     wires,
     junctions,
+    canvasTexts,
+    gridMode,
+    snapToGridEnabled,
+    textPlacementMode,
     selection,
     selectedComponentIds,
     pendingWireFrom,
@@ -69,6 +73,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
     toggleJunction,
     toggleSwitch,
     updateComponentProperties,
+    addCanvasText,
+    setTextPlacementMode,
     commitHistory,
     deleteSelected,
     rotateComponent,
@@ -197,6 +203,14 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
     [view]
   );
 
+  const getSnappedPoint = useCallback(
+    (point: Point2D, refs: Point2D[]) => {
+      if (!snapToGridEnabled) return { point, guides: [] as AlignmentGuide[] };
+      return computeSmartSnap(point, refs, 10, GRID_SIZE);
+    },
+    [snapToGridEnabled]
+  );
+
   // Fit circuit cleanly in view
   const fitToView = useCallback(() => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -306,7 +320,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
 
     if (!dragState) {
       if (pendingWireFrom) {
-        const snap = computeSmartSnap(world, snapReferencePoints, 10, GRID_SIZE);
+        const snap = getSnappedPoint(world, snapReferencePoints);
         setSmartGuides(snap.guides);
       } else if (smartGuides.length > 0) {
         setSmartGuides([]);
@@ -336,7 +350,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
             c.type !== 'breadboard'
         )
         .map((c) => ({ x: c.x, y: c.y }));
-      const snap = computeSmartSnap(rawPt, otherRefs, 10, GRID_SIZE);
+      const snap = getSnappedPoint(rawPt, otherRefs);
       setSmartGuides(snap.guides);
       if (dragState.groupId) {
         const anchor = componentsById.get(dragState.id);
@@ -361,7 +375,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
         commitHistory();
         setDragState((d) => (d ? { ...d, moved: true } : null));
       }
-      const snap = computeSmartSnap(world, snapReferencePoints, 10, GRID_SIZE);
+      const snap = getSnappedPoint(world, snapReferencePoints);
       setSmartGuides(snap.guides);
       const nextWps = [...(targetWire.waypoints ?? [])];
       if (dragState.wpIndex < nextWps.length) {
@@ -379,7 +393,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
         commitHistory();
         setDragState((d) => (d ? { ...d, moved: true } : null));
       }
-      const snap = computeSmartSnap(world, snapReferencePoints, 10, GRID_SIZE);
+      const snap = getSnappedPoint(world, snapReferencePoints);
       setSmartGuides(snap.guides);
       const movedWps = moveOrthogonalSegment(
         poly,
@@ -398,6 +412,22 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (textPlacementMode && e.button === 0) {
+      const world = screenToWorld(e.clientX, e.clientY);
+      const text = window.prompt('Nhập chữ ghi chú trên mạch:');
+      if (text?.trim()) {
+        addCanvasText({
+          x: snapToGridEnabled ? snapToGrid(world.x) : world.x,
+          y: snapToGridEnabled ? snapToGrid(world.y) : world.y,
+          text: text.trim(),
+          fontSize: 16,
+          color: '#334155',
+        });
+      } else {
+        setTextPlacementMode(false);
+      }
+      return;
+    }
     if (e.button === 2 && pendingWireFrom) {
       setPendingWireFrom(null);
       return;
@@ -492,7 +522,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
       const poly = polylineMap[wireId];
       const world = screenToWorld(clientX, clientY);
       const proj = poly ? projectPointToPolyline(world, poly, GRID_SIZE / 2) : null;
-      const pt = proj ? proj.point : { x: snapToGrid(world.x), y: snapToGrid(world.y) };
+      const pt = proj ? proj.point : { x: snapToGridEnabled ? snapToGrid(world.x) : world.x, y: snapToGridEnabled ? snapToGrid(world.y) : world.y };
       connectWireToWirePoint(
         pendingWireFrom,
         wireId,
@@ -511,7 +541,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
       const world = screenToWorld(clientX, clientY);
       const poly = polylineMap[wireId];
       const proj = poly ? projectPointToPolyline(world, poly, GRID_SIZE / 2) : null;
-      const pt = proj ? proj.point : { x: snapToGrid(world.x), y: snapToGrid(world.y) };
+      const pt = proj ? proj.point : { x: snapToGridEnabled ? snapToGrid(world.x) : world.x, y: snapToGridEnabled ? snapToGrid(world.y) : world.y };
       insertJunctionOnWire(wireId, pt.x, pt.y, true);
     },
     [insertJunctionOnWire, polylineMap, screenToWorld]
@@ -552,7 +582,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
     if (e.button !== 0) return;
     const wire = wires.find((w) => w.id === wireId);
     if (!wire) return;
-    const snapped = { x: snapToGrid(pt.x), y: snapToGrid(pt.y) };
+    const snapped = { x: snapToGridEnabled ? snapToGrid(pt.x) : pt.x, y: snapToGridEnabled ? snapToGrid(pt.y) : pt.y };
     const nextWps = [...(wire.waypoints ?? [])];
     nextWps.splice(insertIndex, 0, snapped);
     updateWireWaypoints(wireId, nextWps, true);
@@ -610,7 +640,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
     const type = e.dataTransfer.getData('application/machky-component') as ComponentType;
     if (!type || !(type in COMPONENT_DEFS)) return;
     const world = screenToWorld(e.clientX, e.clientY);
-    addComponent(type, snapToGrid(world.x), snapToGrid(world.y));
+    addComponent(type, snapToGridEnabled ? snapToGrid(world.x) : world.x, snapToGridEnabled ? snapToGrid(world.y) : world.y);
   };
 
   const handleDragOver = (e: React.DragEvent<SVGSVGElement>) => {
@@ -627,7 +657,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
     if (!start) return null;
     const endPt = hoveredWireSnap
       ? { x: hoveredWireSnap.x, y: hoveredWireSnap.y }
-      : { x: snapToGrid(cursorWorld.x), y: snapToGrid(cursorWorld.y) };
+      : { x: snapToGridEnabled ? snapToGrid(cursorWorld.x) : cursorWorld.x, y: snapToGridEnabled ? snapToGrid(cursorWorld.y) : cursorWorld.y };
     if (pendingWaypoints.length > 0) {
       return pointsToRoundedPath(buildWaypointPoints([start, ...pendingWaypoints, endPt]));
     }
@@ -674,33 +704,53 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
         aria-label="Vùng vẽ mạch điện"
       >
         <defs>
-          <pattern
-            id="grid-minor"
-            width={GRID_SIZE}
-            height={GRID_SIZE}
-            patternUnits="userSpaceOnUse"
-          >
+          <pattern id="grid-dots" width={GRID_SIZE} height={GRID_SIZE} patternUnits="userSpaceOnUse">
             <circle cx={1} cy={1} r={1} className="fill-slate-300/80 dark:fill-slate-700/80" />
           </pattern>
-          <pattern
-            id="grid-major"
-            width={GRID_SIZE * 5}
-            height={GRID_SIZE * 5}
-            patternUnits="userSpaceOnUse"
-          >
-            <rect width={GRID_SIZE * 5} height={GRID_SIZE * 5} fill="url(#grid-minor)" />
-            <path
-              d={`M ${GRID_SIZE * 5} 0 L 0 0 0 ${GRID_SIZE * 5}`}
-              fill="none"
-              className="stroke-slate-200/90 dark:stroke-slate-800/80"
-              strokeWidth={1}
-            />
+          <pattern id="grid-lines" width={GRID_SIZE} height={GRID_SIZE} patternUnits="userSpaceOnUse">
+            <path d={`M ${GRID_SIZE} 0 L 0 0 0 ${GRID_SIZE}`} fill="none" className="stroke-slate-200/90 dark:stroke-slate-800/80" strokeWidth={1} />
+          </pattern>
+          <pattern id="grid-dashed" width={GRID_SIZE} height={GRID_SIZE} patternUnits="userSpaceOnUse">
+            <path d={`M ${GRID_SIZE} 0 L 0 0 0 ${GRID_SIZE}`} fill="none" className="stroke-slate-300/90 dark:stroke-slate-700/90" strokeWidth={1} strokeDasharray="3 3" />
           </pattern>
         </defs>
 
         <g transform={`scale(${view.zoom}) translate(${-view.x}, ${-view.y})`}>
+          <g aria-label="Chữ ghi chú trên mạch">
+            {canvasTexts.map((text) => (
+              <text
+                key={text.id}
+                x={text.x}
+                y={text.y}
+                fill={text.color}
+                fontSize={text.fontSize}
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  const next = window.prompt('Sửa chữ ghi chú:', text.text);
+                  if (next === null) return;
+                  if (next.trim()) {
+                    useCircuitStore.getState().updateCanvasText(text.id, { text: next.trim() });
+                  } else {
+                    useCircuitStore.getState().deleteCanvasText(text.id);
+                  }
+                }}
+                className="cursor-text select-text"
+              >
+                {text.text}
+              </text>
+            ))}
+          </g>
           {/* Infinite-feeling blueprint grid */}
-          <rect x={-4000} y={-4000} width={8000} height={8000} fill="url(#grid-major)" />
+          {gridMode !== 'hidden' && (
+            <rect
+              x={-4000}
+              y={-4000}
+              width={8000}
+              height={8000}
+              fill={`url(#grid-${gridMode})`}
+            />
+          )}
 
           {/* Wires layer with automatic jump-arc bridges */}
           <g>

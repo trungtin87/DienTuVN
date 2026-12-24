@@ -6,7 +6,7 @@ import {
   isCatalogBattery,
   stampCatalogComponent,
 } from './catalogSolver';
-import { getLdrResistance, getPinKey, LED_COLOR_MAP } from './componentMeta';
+import { COMPONENT_DEFS, getLdrResistance, getPinKey, LED_COLOR_MAP } from './componentMeta';
 import {
   computeOpticalLinks,
   computeWirelessLinks,
@@ -271,6 +271,16 @@ function getDefaultMcuState(): McuRuntimeState {
     digitalOut: { d2: false, d3: false, d4: false, d5: false },
     lcdLines: ['', ''],
   };
+}
+
+function isProgrammableChip(comp: CircuitComponent): boolean {
+  return (
+    comp.type === 'mcu' ||
+    comp.type === 'arduino_uno' ||
+    comp.type === 'microbit' ||
+    comp.type === 'microbit_breakout' ||
+    COMPONENT_DEFS[comp.type]?.category === 'csv_mcu'
+  );
 }
 
 function solveFixedTopology(
@@ -589,8 +599,8 @@ function solveFixedTopology(
           kind: 'logic',
         });
       }
-    } else if (comp.type === 'mcu') {
-      const n5 = graph.pinToNode[getPinKey(comp.id, 'v5')];
+    } else if (isProgrammableChip(comp)) {
+      const n5 = graph.pinToNode[getPinKey(comp.id, 'v5')] ?? graph.pinToNode[getPinKey(comp.id, '5v')] ?? graph.pinToNode[getPinKey(comp.id, '3v3')];
       const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
       if (n5 !== undefined && nGnd !== undefined) {
         pushVs({
@@ -1988,11 +1998,12 @@ export function solveCircuitSinglePass(
         status: isHigh ? 'high' : 'low',
         logicOutput: isHigh,
       };
-    } else if (comp.type === 'mcu') {
+    } else if (isProgrammableChip(comp)) {
       const k5 = getPinKey(comp.id, 'v5');
+      const k5Alt = getPinKey(comp.id, '5v');
       const kGnd = getPinKey(comp.id, 'gnd');
       const kA0 = getPinKey(comp.id, 'a0');
-      const v5 = pinVoltages[k5] ?? 0;
+      const v5 = pinVoltages[k5] ?? pinVoltages[k5Alt] ?? pinVoltages[getPinKey(comp.id, '3v3')] ?? 0;
       const vGnd = pinVoltages[kGnd] ?? 0;
       const vA0 = pinVoltages[kA0] ?? 0;
       resPins.v5 = v5;
@@ -2132,7 +2143,7 @@ export function solveCircuitSinglePass(
       const powered = vSupply >= 3.0;
       let lcdLines: [string, string] = ['', ''];
       if (powered) {
-        const firstMcu = components.find((c) => c.type === 'mcu');
+        const firstMcu = components.find(isProgrammableChip);
         const mcuState = firstMcu ? mcuStates[firstMcu.id] : undefined;
         if (mcuState?.lcdLines) {
           lcdLines = [mcuState.lcdLines[0] ?? '', mcuState.lcdLines[1] ?? ''];

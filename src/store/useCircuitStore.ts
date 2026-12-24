@@ -17,6 +17,7 @@ import type {
   CircuitComponentProperties,
   CircuitProject,
   ComponentType,
+  CanvasText,
   McuRuntimeState,
   SavedComponentGroup,
   SimulationResult,
@@ -65,6 +66,18 @@ let timerActiveIds: Record<string, boolean> = {};
 let overloadHeat: Record<string, number> = {};
 let simTimeSec = 0;
 
+export function isProgrammableChip(component: CircuitComponent): boolean {
+  if (
+    component.type === 'mcu' ||
+    component.type === 'arduino_uno' ||
+    component.type === 'microbit' ||
+    component.type === 'microbit_breakout'
+  ) {
+    return true;
+  }
+  return COMPONENT_DEFS[component.type]?.category === 'csv_mcu';
+}
+
 function getOscPhaseHighSnapshot(components: CircuitComponent[]): Record<string, boolean> {
   const out: Record<string, boolean> = {};
   for (const c of components) {
@@ -90,7 +103,8 @@ function getMcuStatesSnapshot(): Record<string, McuRuntimeState> {
 
 function resetTransientRuntime(
   components: CircuitComponent[],
-  blocklyState: Record<string, unknown> | null
+  blocklyState: Record<string, unknown> | null,
+  blocklyStates: Record<string, Record<string, unknown>> = {}
 ) {
   capacitorVoltages = {};
   mcuRunners = {};
@@ -100,25 +114,27 @@ function resetTransientRuntime(
   timerActiveIds = {};
   overloadHeat = {};
   simTimeSec = 0;
-  const compiled = compileBlocklyWorkspace(blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE);
   for (const c of components) {
     if (c.type === 'capacitor') {
       capacitorVoltages[c.id] = 0;
-    } else if (c.type === 'mcu') {
-      mcuRunners[c.id] = new McuBlocklyRunner(compiled);
+    } else if (isProgrammableChip(c)) {
+      const state = blocklyStates[c.id] ?? blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE;
+      mcuRunners[c.id] = new McuBlocklyRunner(compileBlocklyWorkspace(state));
     }
   }
 }
 
 function syncMcuRunnersProgram(
   components: CircuitComponent[],
-  blocklyState: Record<string, unknown> | null
+  blocklyState: Record<string, unknown> | null,
+  blocklyStates: Record<string, Record<string, unknown>> = {}
 ) {
-  const compiled = compileBlocklyWorkspace(blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE);
   const existingIds = new Set<string>();
   for (const c of components) {
-    if (c.type === 'mcu') {
+    if (isProgrammableChip(c)) {
       existingIds.add(c.id);
+      const state = blocklyStates[c.id] ?? blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE;
+      const compiled = compileBlocklyWorkspace(state);
       if (mcuRunners[c.id]) {
         mcuRunners[c.id].setProgram(compiled);
       } else {
@@ -136,8 +152,14 @@ interface CircuitState {
   components: CircuitComponent[];
   wires: Wire[];
   junctions: WireJunction[];
+  canvasTexts: CanvasText[];
   blocklyState: Record<string, unknown> | null;
+  blocklyStates: Record<string, Record<string, unknown>>;
+  activeMcuId: string | null;
   codeDrawerOpen: boolean;
+  gridMode: 'dots' | 'lines' | 'dashed' | 'hidden';
+  snapToGridEnabled: boolean;
+  textPlacementMode: boolean;
   selection: Selection;
   selectionSource: 'canvas' | 'palette';
   selectedComponentIds: string[];
@@ -164,6 +186,14 @@ interface CircuitState {
   setCodeDrawerOpen: (open: boolean) => void;
   toggleCodeDrawer: () => void;
   setBlocklyState: (state: Record<string, unknown> | null) => void;
+  setBlocklyStateForMcu: (mcuId: string, state: Record<string, unknown> | null) => void;
+  setActiveMcuId: (mcuId: string | null) => void;
+  setGridMode: (mode: 'dots' | 'lines' | 'dashed' | 'hidden') => void;
+  setSnapToGridEnabled: (enabled: boolean) => void;
+  setTextPlacementMode: (enabled: boolean) => void;
+  addCanvasText: (text: Omit<CanvasText, 'id'>) => void;
+  updateCanvasText: (id: string, patch: Partial<Omit<CanvasText, 'id'>>) => void;
+  deleteCanvasText: (id: string) => void;
   setActiveWireColor: (color: string) => void;
   setSelection: (selection: Selection, source?: 'canvas' | 'palette') => void;
   toggleSelectComponent: (id: string) => void;
@@ -296,16 +326,23 @@ function persist(
   components: CircuitComponent[],
   wires: Wire[],
   blocklyState: Record<string, unknown> | null,
-  junctions: WireJunction[] = []
+  junctions: WireJunction[] = [],
+  blocklyStates?: Record<string, Record<string, unknown>>,
+  canvasTexts?: CanvasText[]
 ) {
   if (typeof window !== 'undefined') {
+    const stored = loadProjectFromStorage();
+    const nextBlocklyStates = blocklyStates ?? stored?.blocklyStates ?? {};
+    const nextCanvasTexts = canvasTexts ?? stored?.canvasTexts ?? [];
     saveProjectToStorage({
       project_name: projectName,
       version: '1.0',
       components,
       wires,
       junctions,
+      canvasTexts: nextCanvasTexts,
       blocklyState,
+      blocklyStates: nextBlocklyStates,
     });
   }
 }
@@ -315,8 +352,14 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   components: initialProject.components,
   wires: initialProject.wires,
   junctions: initialProject.junctions ?? [],
+  canvasTexts: initialProject.canvasTexts ?? [],
   blocklyState: initialProject.blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE,
+  blocklyStates: initialProject.blocklyStates ?? {},
+  activeMcuId: null,
   codeDrawerOpen: false,
+  gridMode: 'dots',
+  snapToGridEnabled: true,
+  textPlacementMode: false,
   selection: null,
   selectionSource: 'canvas',
   selectedComponentIds: [],
@@ -360,12 +403,50 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   toggleCodeDrawer: () => set((s) => ({ codeDrawerOpen: !s.codeDrawerOpen })),
 
   setBlocklyState: (blocklyState) => {
-    const { projectName, components, wires, isSimulating, junctions } = get();
-    set({ blocklyState });
-    persist(projectName, components, wires, blocklyState, junctions);
+    const { projectName, components, wires, isSimulating, junctions, activeMcuId, blocklyStates, canvasTexts } = get();
+    const nextStates = activeMcuId ? { ...blocklyStates, [activeMcuId]: blocklyState ?? {} } : blocklyStates;
+    set({ blocklyState, blocklyStates: nextStates });
+    persist(projectName, components, wires, blocklyState, junctions, nextStates, canvasTexts);
     if (isSimulating) {
-      syncMcuRunnersProgram(components, blocklyState);
+      syncMcuRunnersProgram(components, blocklyState, nextStates);
     }
+  },
+
+  setBlocklyStateForMcu: (mcuId, blocklyState) => {
+    const { projectName, components, wires, isSimulating, junctions, blocklyStates, canvasTexts } = get();
+    const nextStates = { ...blocklyStates, [mcuId]: blocklyState ?? {} };
+    set({ blocklyStates: nextStates, activeMcuId: mcuId });
+    persist(projectName, components, wires, blocklyState, junctions, nextStates, canvasTexts);
+    if (isSimulating) syncMcuRunnersProgram(components, blocklyState, nextStates);
+  },
+
+  setActiveMcuId: (mcuId) => set({ activeMcuId: mcuId }),
+  setGridMode: (gridMode) => set({ gridMode }),
+  setSnapToGridEnabled: (snapToGridEnabled) => set({ snapToGridEnabled }),
+  setTextPlacementMode: (textPlacementMode) => set({ textPlacementMode }),
+
+  addCanvasText: (text) => {
+    const state = get();
+    state.commitHistory();
+    const id = generateId('text', new Set(state.canvasTexts.map((t) => t.id)));
+    const next = [...state.canvasTexts, { ...text, id }];
+    set({ canvasTexts: next, textPlacementMode: false });
+    persist(state.projectName, state.components, state.wires, state.blocklyState, state.junctions, state.blocklyStates, next);
+  },
+
+  updateCanvasText: (id, patch) => {
+    const state = get();
+    const next = state.canvasTexts.map((text) => (text.id === id ? { ...text, ...patch } : text));
+    set({ canvasTexts: next });
+    persist(state.projectName, state.components, state.wires, state.blocklyState, state.junctions, state.blocklyStates, next);
+  },
+
+  deleteCanvasText: (id) => {
+    const state = get();
+    state.commitHistory();
+    const next = state.canvasTexts.filter((text) => text.id !== id);
+    set({ canvasTexts: next });
+    persist(state.projectName, state.components, state.wires, state.blocklyState, state.junctions, state.blocklyStates, next);
   },
 
   setActiveWireColor: (color) => set({ activeWireColor: color }),
@@ -453,8 +534,9 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const def = COMPONENT_DEFS[type];
     const ids = new Set(state.components.map((c) => c.id));
     const id = generateId(def.idPrefix, ids);
-    let targetX = snapToGrid(x);
-    let targetY = snapToGrid(y);
+    const snapPoint = (value: number) => state.snapToGridEnabled ? snapToGrid(value) : value;
+    let targetX = snapPoint(x);
+    let targetY = snapPoint(y);
     for (let attempt = 0; attempt < 12; attempt++) {
       const collides = state.components.some(
         (c) => Math.abs(c.x - targetX) < 30 && Math.abs(c.y - targetY) < 30
@@ -478,9 +560,9 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       },
     };
     const components = [...state.components, newComp];
-    if (type === 'mcu' && state.isSimulating) {
+    if (state.isSimulating && (type === 'mcu' || COMPONENT_DEFS[type]?.category === 'csv_mcu' || type === 'arduino_uno' || type === 'microbit' || type === 'microbit_breakout')) {
       mcuRunners[id] = new McuBlocklyRunner(
-        compileBlocklyWorkspace(state.blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE)
+        compileBlocklyWorkspace(state.blocklyStates[id] ?? state.blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE)
       );
     }
     set({
@@ -496,9 +578,9 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   },
 
   moveComponent: (id, x, y, snap = true) => {
-    const nx = snap ? snapToGrid(x) : x;
-    const ny = snap ? snapToGrid(y) : y;
     set((state) => {
+      const nx = snap && state.snapToGridEnabled ? snapToGrid(x) : x;
+      const ny = snap && state.snapToGridEnabled ? snapToGrid(y) : y;
       const target = state.components.find((c) => c.id === id);
       if (target && target.x === nx && target.y === ny) return {};
       const components = state.components.map((c) =>
@@ -524,8 +606,8 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
 
   moveGroup: (groupId, dx, dy, snap = false) => {
     set((state) => {
-      const rdx = snap ? snapToGrid(dx) : dx;
-      const rdy = snap ? snapToGrid(dy) : dy;
+      const rdx = snap && state.snapToGridEnabled ? snapToGrid(dx) : dx;
+      const rdy = snap && state.snapToGridEnabled ? snapToGrid(dy) : dy;
       if (rdx === 0 && rdy === 0) return {};
       const components = state.components.map((c) =>
         c.groupId === groupId ? { ...c, x: c.x + rdx, y: c.y + rdy } : c
@@ -1157,8 +1239,8 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   },
 
   startSimulation: () => {
-    const { components, wires, junctions, blocklyState } = get();
-    resetTransientRuntime(components, blocklyState);
+    const { components, wires, junctions, blocklyState, blocklyStates } = get();
+    resetTransientRuntime(components, blocklyState, blocklyStates);
     // Initial tick runs onStart + first forever statement immediately so outputs respond on click!
     for (const runner of Object.values(mcuRunners)) {
       runner.step(0, 0);
@@ -1241,7 +1323,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const nextOsc = getOscPhaseHighSnapshot(components);
 
     const hasCaps = components.some((c) => c.type === 'capacitor');
-    const hasMcu = components.some((c) => c.type === 'mcu');
+    const hasMcu = components.some(isProgrammableChip);
     const hasTimer = components.some((c) => c.type === 'timer_relay');
     const hasOverload = components.some((c) => c.type === 'overload_relay' && !c.properties.tripped);
     const has555 = components.some((c) => c.type === 'ic_555');
@@ -1271,7 +1353,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
 
     let mcuChanged = false;
     for (const c of components) {
-      if (c.type === 'mcu' && mcuRunners[c.id]) {
+      if (isProgrammableChip(c) && mcuRunners[c.id]) {
         const a0 = simulationResult?.components[c.id]?.analogReadA0 ?? 0;
         if (mcuRunners[c.id].step(dt, a0)) {
           mcuChanged = true;
@@ -1440,9 +1522,11 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const state = get();
     state.commitHistory();
     const nextBlockly = project.blocklyState ?? state.blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE;
+    const nextBlocklyStates = project.blocklyStates ?? state.blocklyStates ?? {};
+    const nextCanvasTexts = project.canvasTexts ?? state.canvasTexts ?? [];
     const nextJunctions = (project.junctions ?? []).map((j) => ({ ...j, wireIds: [...j.wireIds] }));
     if (state.isSimulating) {
-      resetTransientRuntime(project.components, nextBlockly);
+      resetTransientRuntime(project.components, nextBlockly, nextBlocklyStates);
       for (const runner of Object.values(mcuRunners)) runner.step(0, 0);
     }
     const mcuStates = getMcuStatesSnapshot();
@@ -1460,12 +1544,14 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       wires: project.wires.map((w) => ({ ...w, from: { ...w.from }, to: { ...w.to } })),
       junctions: nextJunctions,
       blocklyState: nextBlockly,
+      blocklyStates: nextBlocklyStates,
+      canvasTexts: nextCanvasTexts,
       selection: null,
       pendingWireFrom: null,
       simulationResult: nextSim,
       mcuPinSnapshot: mcuStates,
     });
-    persist(project.project_name, project.components, project.wires, nextBlockly, nextJunctions);
+    persist(project.project_name, project.components, project.wires, nextBlockly, nextJunctions, nextBlocklyStates, nextCanvasTexts);
   },
 
   clearAll: () => {
@@ -1479,23 +1565,28 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       components: [],
       wires: [],
       junctions: [],
+      canvasTexts: [],
+      blocklyStates: {},
+      activeMcuId: null,
       selection: null,
       pendingWireFrom: null,
       mcuPinSnapshot: {},
       simulationResult: state.isSimulating ? solveCircuit([], []) : null,
     });
-    persist(state.projectName, [], [], state.blocklyState, []);
+    persist(state.projectName, [], [], state.blocklyState, [], {}, []);
   },
 
   getProjectSnapshot: () => {
-    const { projectName, components, wires, junctions, blocklyState } = get();
+    const { projectName, components, wires, junctions, canvasTexts, blocklyState, blocklyStates } = get();
     return {
       project_name: projectName,
       version: '1.0',
       components,
       wires,
       junctions,
+      canvasTexts,
       blocklyState,
+      blocklyStates,
     };
   },
 }));

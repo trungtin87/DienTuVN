@@ -111,10 +111,31 @@ export function parseProjectJson(raw: string): CircuitProject | null {
       components,
       wires,
       junctions,
+      canvasTexts: Array.isArray(parsed.canvasTexts)
+        ? parsed.canvasTexts.filter(
+            (text) =>
+              text &&
+              typeof text.id === 'string' &&
+              typeof text.text === 'string' &&
+              typeof text.x === 'number' &&
+              typeof text.y === 'number'
+          ).map((text) => ({
+            id: text.id,
+            text: text.text,
+            x: text.x,
+            y: text.y,
+            fontSize: typeof text.fontSize === 'number' ? text.fontSize : 16,
+            color: typeof text.color === 'string' ? text.color : '#334155',
+          }))
+        : [],
       blocklyState:
         parsed.blocklyState && typeof parsed.blocklyState === 'object'
           ? parsed.blocklyState
           : null,
+      blocklyStates:
+        parsed.blocklyStates && typeof parsed.blocklyStates === 'object'
+          ? parsed.blocklyStates
+          : {},
     };
   } catch {
     return null;

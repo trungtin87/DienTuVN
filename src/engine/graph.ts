@@ -184,6 +184,7 @@ export function buildCircuitGraph(
         c.type === 'arduino_uno' ||
         c.type === 'microbit' ||
         c.type === 'microbit_breakout' ||
+        COMPONENT_DEFS[c.type]?.category === 'csv_mcu' ||
         c.type === 'usb_a'
     );
     if (firstMcu) {
