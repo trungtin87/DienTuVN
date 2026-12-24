@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import { CIRCUIT_PRESETS } from '../../engine/presets';
 import { useCircuitStore } from '../../store/useCircuitStore';
-import { exportProjectToFile, parseProjectJson } from '../../utils/storage';
+import { parseProjectJson } from '../../utils/storage';
+import { ExportModal } from './ExportModal';
 import { PWAInstallButton } from './PWAControls';
 
 export const TopToolbar: React.FC = () => {
@@ -40,6 +41,7 @@ export const TopToolbar: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [showPresets, setShowPresets] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
 
   const handleImportClick = () => {
     fileInputRef.current?.click();
@@ -65,8 +67,7 @@ export const TopToolbar: React.FC = () => {
   };
 
   const handleExport = () => {
-    exportProjectToFile(getProjectSnapshot());
-    showToast('Đã xuất file JSON.', 'success');
+    setShowExportModal(true);
   };
 
   const handleClear = () => {
@@ -223,9 +224,9 @@ export const TopToolbar: React.FC = () => {
         <button
           type="button"
           onClick={handleExport}
-          className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
-          aria-label="Xuất JSON"
-          title="Xuất file JSON"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label="Xuất mạch và danh sách linh kiện"
+          title="Xuất mạch (JSON/SVG/PNG) & danh sách linh kiện (BOM CSV/MD)"
         >
           <Download className="h-3.5 w-3.5" />
           <span className="hidden lg:inline">Xuất</span>
@@ -283,6 +284,13 @@ export const TopToolbar: React.FC = () => {
           </div>
         </div>
       )}
+      <ExportModal
+        open={showExportModal}
+        project={getProjectSnapshot()}
+        isDark={theme === 'dark'}
+        onClose={() => setShowExportModal(false)}
+        onNotify={showToast}
+      />
     </header>
   );
 };

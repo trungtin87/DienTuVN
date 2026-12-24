@@ -165,7 +165,9 @@ export type ComponentType =
   | 'ic_74595'
   | 'ic_cd4017'
   | 'ic_cd4511'
-  | 'ic_pcf8574';
+  | 'ic_pcf8574'
+  // Extended CSV hardware catalog (1,065+ deduplicated parts)
+  | `csv_${string}`;
 
 export type LedColor = 'red' | 'green' | 'blue' | 'yellow';
 

@@ -274,6 +274,27 @@ export function stampCatalogComponent(
       return true;
     }
     default:
+      if (comp.type.startsWith('csv_')) {
+        const def = COMPONENT_DEFS[comp.type];
+        if (def) {
+          const vccPin = def.pins.find((p) => p.id === 'vcc' || p.id === '5v' || p.id === '3v3' || p.id === 'pos');
+          const gndPin = def.pins.find((p) => p.id === 'gnd' || p.id === 'neg');
+          if (vccPin && gndPin) {
+            stampConductance(
+              graph.pinToNode[getPinKey(comp.id, vccPin.id)],
+              graph.pinToNode[getPinKey(comp.id, gndPin.id)],
+              1 / 1000
+            );
+          } else if (def.pins.length === 2) {
+            stampConductance(
+              graph.pinToNode[getPinKey(comp.id, def.pins[0].id)],
+              graph.pinToNode[getPinKey(comp.id, def.pins[1].id)],
+              1 / 1000
+            );
+          }
+        }
+        return true;
+      }
       return false;
   }
 }

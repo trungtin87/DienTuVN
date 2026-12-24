@@ -31,6 +31,7 @@ import {
   getResistorColorBands,
   LED_COLOR_MAP,
   PALETTE_GROUPS,
+  searchComponents,
   WIRE_COLORS,
 } from '../../engine/componentMeta';
 import {
@@ -460,7 +461,14 @@ export const RightPanel: React.FC = () => {
   const [tab, setTab] = useState<'palette' | 'inspector'>('palette');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [wikiOpen, setWikiOpen] = useState(true);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
+    const init: Record<string, boolean> = {};
+    for (const g of PALETTE_GROUPS) {
+      if (g.id.startsWith('csv_')) init[g.id] = true;
+    }
+    return init;
+  });
+  const [paletteQuery, setPaletteQuery] = useState('');
   const [newGroupName, setNewGroupName] = useState('');
   const groupFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -498,8 +506,71 @@ export const RightPanel: React.FC = () => {
     e.target.value = '';
   };
 
-  const renderPalette = () => (
+  const renderPalette = () => {
+    const trimmed = paletteQuery.trim();
+    const filteredDefs = trimmed ? searchComponents(trimmed) : [];
+    const shownDefs = filteredDefs.slice(0, 60);
+    return (
     <div className="space-y-3">
+      <div className="relative">
+        <input
+          type="text"
+          value={paletteQuery}
+          onChange={(e) => setPaletteQuery(e.target.value)}
+          placeholder="Lọc nhanh linh kiện (esp32, oled, mq-135...)"
+          aria-label="Lọc linh kiện trong bảng"
+          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+        />
+        {trimmed && (
+          <button
+            type="button"
+            onClick={() => setPaletteQuery('')}
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+          >
+            Xóa
+          </button>
+        )}
+      </div>
+
+      {trimmed ? (
+        <div className="space-y-2">
+          <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+            Tìm thấy {filteredDefs.length} linh kiện
+            {filteredDefs.length > 60 ? ' (hiển thị 60 kết quả đầu)' : ''}
+          </p>
+          {shownDefs.length === 0 ? (
+            <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              Không tìm thấy linh kiện phù hợp.
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-1.5">
+              {shownDefs.map((def) => (
+                <button
+                  key={def.type}
+                  type="button"
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('application/machky-component', def.type);
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
+                  onClick={() => handleQuickAdd(def.type)}
+                  className="flex flex-col items-center gap-1.5 rounded-lg border border-slate-200 bg-white p-2.5 text-center transition-colors hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-700/80 dark:bg-slate-900/70 dark:hover:border-sky-600 dark:hover:bg-sky-950/40 cursor-pointer"
+                  aria-label={`Thêm ${def.name}`}
+                  title={def.name}
+                >
+                  <span className="flex h-9 w-9 items-center justify-center rounded-md bg-slate-50 dark:bg-slate-800/80">
+                    <MiniPartIcon type={def.type} />
+                  </span>
+                  <span className="text-xs font-medium text-slate-800 dark:text-slate-200 leading-tight line-clamp-2">
+                    {def.shortName}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
       {PALETTE_GROUPS.map((group) => {
         const isCollapsed = Boolean(collapsedGroups[group.id]);
         return (
@@ -558,6 +629,8 @@ export const RightPanel: React.FC = () => {
           </div>
         );
       })}
+      </>
+      )}
 
       {/* Thư viện nhóm linh kiện đã lưu */}
       <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
@@ -694,7 +767,8 @@ export const RightPanel: React.FC = () => {
         </div>
       </div>
     </div>
-  );
+    );
+  };
 
   const renderInspector = () => {
     if (!selectedComp && !selectedWire) {

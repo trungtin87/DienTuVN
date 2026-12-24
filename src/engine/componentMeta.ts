@@ -1,4 +1,6 @@
 import { CATALOG_COMPONENT_DEFS } from './componentMetaCatalog';
+import { CSV_COMPONENT_DEFS, CSV_PALETTE_GROUPS } from './componentMetaCsv';
+import type { CsvCategoryId } from './componentMetaCsvData';
 import { EXTRA_COMPONENT_DEFS } from './componentMetaExtra';
 import type {
   CircuitComponent,
@@ -24,7 +26,8 @@ export type PaletteCategory =
   | 'ac_power'
   | 'ac_loads'
   | 'wireless'
-  | 'tools';
+  | 'tools'
+  | CsvCategoryId;
 
 export interface ComponentDefinition {
   type: ComponentType;
@@ -141,6 +144,7 @@ export function getBreadboardInternalGroups(): string[][] {
 export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
   ...EXTRA_COMPONENT_DEFS,
   ...CATALOG_COMPONENT_DEFS,
+  ...CSV_COMPONENT_DEFS,
   // ===== CƠ BẢN & NGUỒN DC =====
   battery_9v: {
     type: 'battery_9v',
@@ -1129,6 +1133,7 @@ export const PALETTE_GROUPS: Array<{
       'rf_rx',
     ],
   },
+  ...CSV_PALETTE_GROUPS,
 ];
 
 export const COMPONENT_PALETTE_ORDER: ComponentType[] = PALETTE_GROUPS.flatMap(

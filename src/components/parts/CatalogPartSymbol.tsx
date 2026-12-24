@@ -4,6 +4,7 @@ import {
   BREADBOARD_LARGE_COLS,
   BREADBOARD_SMALL_COLS,
 } from '../../engine/componentMetaCatalog';
+import { getCsvCategoryOf, isCsvComponentType } from '../../engine/componentMetaCsv';
 import type {
   CircuitComponent,
   ComponentSimulationResult,
@@ -917,6 +918,97 @@ export const CatalogPartSymbol: React.FC<CatalogPartSymbolProps> = ({
       );
 
     default:
+      if (isCsvComponentType(type) && def) {
+        const csvCat = getCsvCategoryOf(type);
+        const w = def.width;
+        const h = def.height;
+        const isPowerRail = def.name.trim().toLowerCase() === 'công suất' || def.name.trim().toLowerCase() === 'power';
+        const isGnd = def.name.trim().toLowerCase() === 'gnd';
+        if (isPowerRail) {
+          return (
+            <g>
+              <line x1={0} y1={-6} x2={0} y2={20} stroke="#ef4444" strokeWidth={3} />
+              <line x1={-16} y1={-6} x2={16} y2={-6} stroke="#ef4444" strokeWidth={3.5} strokeLinecap="round" />
+              <text x={0} y={-14} textAnchor="middle" fontSize={10} fontWeight={700} className="fill-red-600 dark:fill-red-400 font-mono select-none">
+                +{properties.voltage ?? 5}V
+              </text>
+            </g>
+          );
+        }
+        if (isGnd) {
+          return (
+            <g>
+              <line x1={0} y1={-20} x2={0} y2={2} stroke="#334155" className="dark:stroke-slate-300" strokeWidth={3} />
+              <line x1={-16} y1={2} x2={16} y2={2} stroke="#334155" className="dark:stroke-slate-300" strokeWidth={3} strokeLinecap="round" />
+              <line x1={-10} y1={9} x2={10} y2={9} stroke="#334155" className="dark:stroke-slate-300" strokeWidth={2.5} strokeLinecap="round" />
+              <line x1={-4} y1={16} x2={4} y2={16} stroke="#334155" className="dark:stroke-slate-300" strokeWidth={2} strokeLinecap="round" />
+            </g>
+          );
+        }
+        const palette: Record<string, { fill: string; stroke: string; accent: string }> = {
+          csv_mcu: { fill: '#0e7490', stroke: '#22d3ee', accent: '#cffafe' },
+          csv_displays: { fill: '#0f172a', stroke: '#38bdf8', accent: '#7dd3fc' },
+          csv_sensors: { fill: '#1e3a8a', stroke: '#60a5fa', accent: '#dbeafe' },
+          csv_controls: { fill: '#334155', stroke: '#94a3b8', accent: '#f1f5f9' },
+          csv_drivers: { fill: '#7c2d12', stroke: '#fb923c', accent: '#ffedd5' },
+          csv_comm: { fill: '#4c1d95', stroke: '#a78bfa', accent: '#ede9fe' },
+          csv_audio: { fill: '#1e293b', stroke: '#f472b6', accent: '#fce7f3' },
+          csv_power: { fill: '#991b1b', stroke: '#f87171', accent: '#fee2e2' },
+          csv_ic: { fill: '#0f172a', stroke: '#64748b', accent: '#cbd5e1' },
+          csv_misc: { fill: '#134e4a', stroke: '#2dd4bf', accent: '#ccfbf1' },
+        };
+        const pal = palette[csvCat ?? 'csv_misc'] ?? palette.csv_misc;
+        const bodyW = Math.max(56, w - 20);
+        const bodyH = Math.max(40, h - 18);
+        return (
+          <g>
+            {def.pins.map((p) => {
+              const bx = Math.abs(p.dirX) > 0 ? Math.sign(p.x) * (bodyW / 2) : p.x;
+              const by = Math.abs(p.dirY) > 0 ? Math.sign(p.y) * (bodyH / 2) : p.y;
+              return (
+                <line key={p.id} x1={bx} y1={by} x2={p.x} y2={p.y} stroke="#94a3b8" strokeWidth={2.2} strokeLinecap="round" />
+              );
+            })}
+            <rect
+              x={-bodyW / 2}
+              y={-bodyH / 2}
+              width={bodyW}
+              height={bodyH}
+              rx={7}
+              fill={pal.fill}
+              stroke={isPowered ? '#34d399' : pal.stroke}
+              strokeWidth={2}
+            />
+            {csvCat === 'csv_displays' && (
+              <rect
+                x={-bodyW / 2 + 8}
+                y={-bodyH / 2 + 8}
+                width={bodyW - 16}
+                height={bodyH - 22}
+                rx={3}
+                fill={isPowered ? '#0ea5e9' : '#020617'}
+                fillOpacity={isPowered ? 0.35 : 0.9}
+                stroke="#334155"
+                strokeWidth={1}
+              />
+            )}
+            <circle cx={bodyW / 2 - 9} cy={-bodyH / 2 + 9} r={2.5} fill={isPowered ? '#4ade80' : '#475569'} />
+            <g transform={`rotate(${-rotation})`}>
+              <text
+                x={0}
+                y={csvCat === 'csv_displays' ? bodyH / 2 - 12 : 3}
+                textAnchor="middle"
+                fontSize={def.shortName.length > 13 ? 7.2 : 8.5}
+                fontWeight={700}
+                fill={pal.accent}
+                className="font-mono select-none"
+              >
+                {def.shortName}
+              </text>
+            </g>
+          </g>
+        );
+      }
       return null;
   }
 };
@@ -1020,7 +1112,33 @@ export const CatalogMiniPartIcon: React.FC<{ type: ComponentType }> = ({ type })
     usb_a: { bg: '#cbd5e1', fg: '#0284c7', lbl: 'USB' },
   };
   const info = colorMap[type];
-  if (!info) return null;
+  if (!info) {
+    if (isCsvComponentType(type)) {
+      const csvCat = getCsvCategoryOf(type);
+      const colors: Record<string, { bg: string; fg: string; lbl: string }> = {
+        csv_mcu: { bg: '#0e7490', fg: '#ecfeff', lbl: 'MCU' },
+        csv_displays: { bg: '#0f172a', fg: '#38bdf8', lbl: 'DSP' },
+        csv_sensors: { bg: '#1e3a8a', fg: '#bfdbfe', lbl: 'SNS' },
+        csv_controls: { bg: '#334155', fg: '#f1f5f9', lbl: 'CTL' },
+        csv_drivers: { bg: '#7c2d12', fg: '#fdba74', lbl: 'DRV' },
+        csv_comm: { bg: '#4c1d95', fg: '#ddd6fe', lbl: 'RF' },
+        csv_audio: { bg: '#1e293b', fg: '#f472b6', lbl: 'AUD' },
+        csv_power: { bg: '#991b1b', fg: '#fecaca', lbl: 'PWR' },
+        csv_ic: { bg: '#0f172a', fg: '#cbd5e1', lbl: 'IC' },
+        csv_misc: { bg: '#134e4a', fg: '#99f6e4', lbl: 'MOD' },
+      };
+      const ci = colors[csvCat ?? 'csv_misc'] ?? colors.csv_misc;
+      return (
+        <svg viewBox="0 0 36 36" className="h-7 w-7" aria-hidden="true">
+          <rect x={4} y={7} width={28} height={22} rx={5} fill={ci.bg} stroke="#64748b" strokeWidth={1.2} />
+          <text x={18} y={21} textAnchor="middle" fill={ci.fg} fontSize={7.5} fontWeight={700} fontFamily="monospace">
+            {ci.lbl}
+          </text>
+        </svg>
+      );
+    }
+    return null;
+  }
   return (
     <svg viewBox="0 0 36 36" className="h-7 w-7" aria-hidden="true">
       <rect x={4} y={7} width={28} height={22} rx={5} fill={info.bg} stroke="#64748b" strokeWidth={1.2} />
