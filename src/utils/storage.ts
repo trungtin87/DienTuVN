@@ -136,6 +136,10 @@ export function parseProjectJson(raw: string): CircuitProject | null {
         parsed.blocklyStates && typeof parsed.blocklyStates === 'object'
           ? parsed.blocklyStates
           : {},
+      arduinoCodeByMcu:
+        parsed.arduinoCodeByMcu && typeof parsed.arduinoCodeByMcu === 'object'
+          ? parsed.arduinoCodeByMcu as Record<string, string>
+          : {},
     };
   } catch {
     return null;

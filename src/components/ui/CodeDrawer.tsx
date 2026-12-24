@@ -204,6 +204,8 @@ export const CodeDrawer: React.FC = () => {
     setBlocklyState,
     setBlocklyStateForMcu,
     setActiveMcuId,
+    arduinoCodeByMcu,
+    setArduinoCodeForMcu,
     theme,
     isSimulating,
     components,
@@ -215,6 +217,7 @@ export const CodeDrawer: React.FC = () => {
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
   const loadingRef = useRef(false);
   const [maximized, setMaximized] = useState(false);
+  const [sideMode, setSideMode] = useState<'blocks' | 'code'>('blocks');
 
   const programmableChips = components.filter(isProgrammableChip);
   const activeChip =
@@ -282,6 +285,16 @@ export const CodeDrawer: React.FC = () => {
   useEffect(() => {
     if (!activeMcuId && programmableChips[0]) setActiveMcuId(programmableChips[0].id);
   }, [activeMcuId, programmableChips]);
+
+  useEffect(() => {
+    const ws = workspaceRef.current;
+    if (!ws) return;
+    const frame = window.requestAnimationFrame(() => {
+      Blockly.svgResize(ws);
+      ws.scrollCenter();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [maximized, sideMode]);
 
   if (!codeDrawerOpen) return null;
 
@@ -363,7 +376,26 @@ export const CodeDrawer: React.FC = () => {
           </button>
         </div>
       </div>
-      <div ref={containerRef} className="flex-1 min-h-0 w-full" />
+      {maximized && (
+        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-slate-200 px-3 dark:border-slate-800">
+          <button type="button" onClick={() => setSideMode('blocks')} className={`rounded-md px-2 py-1 text-[11px] ${sideMode === 'blocks' ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300' : 'text-slate-500'}`}>Khối</button>
+          <button type="button" onClick={() => setSideMode('code')} className={`rounded-md px-2 py-1 text-[11px] ${sideMode === 'code' ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300' : 'text-slate-500'}`}>Arduino</button>
+        </div>
+      )}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        {(!maximized || sideMode === 'blocks') && (
+          <div ref={containerRef} className={maximized ? 'h-full w-1/2 min-w-0 border-r border-slate-200 dark:border-slate-800' : 'h-full w-full'} />
+        )}
+        {maximized && (
+          <textarea
+            value={activeChip ? arduinoCodeByMcu[activeChip.id] ?? '// Viết mã Arduino cho chip này\nvoid setup() {\n}\n\nvoid loop() {\n}\n' : '// Thêm chip để lập trình Arduino'}
+            onChange={(e) => activeChip && setArduinoCodeForMcu(activeChip.id, e.target.value)}
+            spellCheck={false}
+            aria-label="Trình soạn mã Arduino"
+            className={sideMode === 'blocks' ? 'h-full w-1/2 resize-none bg-slate-950 p-3 font-mono text-xs leading-5 text-slate-100 outline-none' : 'h-full w-full resize-none bg-slate-950 p-3 font-mono text-xs leading-5 text-slate-100 outline-none'}
+          />
+        )}
+      </div>
     </section>
   );
 };

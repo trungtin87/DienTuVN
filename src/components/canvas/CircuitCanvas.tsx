@@ -86,9 +86,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
   const [cursorWorld, setCursorWorld] = useState<{ x: number; y: number } | null>(null);
   const [hoveredPin, setHoveredPin] = useState<string | null>(null);
   const [hoveredWireSnap, setHoveredWireSnap] = useState<{ wireId: string; x: number; y: number } | null>(null);
+  const [selectedCanvasTextId, setSelectedCanvasTextId] = useState<string | null>(null);
+  const [textClipboard, setTextClipboard] = useState<{
+    text: string;
+    fontSize: number;
+    color: string;
+  } | null>(null);
   const [smartGuides, setSmartGuides] = useState<AlignmentGuide[]>([]);
   const [dragState, setDragState] = useState<{
-    kind: 'component' | 'pan' | 'waypoint' | 'segment';
+    kind: 'component' | 'pan' | 'waypoint' | 'segment' | 'text';
     id?: string;
     groupId?: string;
     wireId?: string;
@@ -210,6 +216,37 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
     },
     [snapToGridEnabled]
   );
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!selectedCanvasTextId) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return;
+      const selected = canvasTexts.find((item) => item.id === selectedCanvasTextId);
+      if (!selected) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+        event.preventDefault();
+        setTextClipboard({ text: selected.text, fontSize: selected.fontSize, color: selected.color });
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v' && textClipboard) {
+        event.preventDefault();
+        const rect = svgRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        addCanvasText({
+          x: selected.x + 24,
+          y: selected.y + 24,
+          text: textClipboard.text,
+          fontSize: textClipboard.fontSize,
+          color: textClipboard.color,
+        });
+      } else if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault();
+        useCircuitStore.getState().deleteCanvasText(selected.id);
+        setSelectedCanvasTextId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [addCanvasText, canvasTexts, selectedCanvasTextId, textClipboard]);
 
   // Fit circuit cleanly in view
   const fitToView = useCallback(() => {
@@ -336,6 +373,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
         x: dragState.originX - dx,
         y: dragState.originY - dy,
       }));
+    } else if (dragState.kind === 'text' && dragState.id) {
+      if (!dragState.moved && Math.hypot(dx, dy) > 2) {
+        commitHistory();
+        setDragState((d) => (d ? { ...d, moved: true } : null));
+      }
+      const nextX = dragState.originX + dx;
+      const nextY = dragState.originY + dy;
+      useCircuitStore.getState().updateCanvasText(dragState.id, {
+        x: snapToGridEnabled ? snapToGrid(nextX) : nextX,
+        y: snapToGridEnabled ? snapToGrid(nextY) : nextY,
+      });
     } else if (dragState.kind === 'component' && dragState.id) {
       if (!dragState.moved && Math.hypot(dx, dy) > 3) {
         commitHistory();
@@ -670,6 +718,22 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
 
   const zoomPercent = Math.round(view.zoom * 100);
   const warningsCount = simulationResult?.warnings.length ?? 0;
+  const selectedCanvasText = canvasTexts.find((item) => item.id === selectedCanvasTextId) ?? null;
+  const componentAuditWarnings = useMemo(() => {
+    const warnings: string[] = [];
+    for (const comp of components) {
+      const props = comp.properties;
+      if (comp.type === 'resistor' && props.resistance === undefined) warnings.push(`${comp.id}: thiếu điện trở`);
+      if (comp.type === 'capacitor' && props.capacitance === undefined) warnings.push(`${comp.id}: thiếu điện dung`);
+      if (comp.type === 'led_matrix_custom' && (props.matrixRows === undefined || props.matrixCols === undefined)) warnings.push(`${comp.id}: chưa cấu hình kích thước ma trận`);
+      if ((comp.type === 'battery_9v' || comp.type === 'battery_aa') && props.voltage === undefined) warnings.push(`${comp.id}: thiếu điện áp nguồn`);
+      if (comp.type === 'ac_source_1p' && (props.voltage === undefined || props.frequency === undefined)) warnings.push(`${comp.id}: thiếu điện áp/tần số AC`);
+      if (comp.type === 'relay' || comp.type === 'contactor') {
+        if (props.coilVoltage === undefined) warnings.push(`${comp.id}: thiếu điện áp cuộn hút`);
+      }
+    }
+    return warnings;
+  }, [components]);
 
   return (
     <div
@@ -725,6 +789,20 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
                 fill={text.color}
                 fontSize={text.fontSize}
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.stopPropagation();
+                  setSelectedCanvasTextId(text.id);
+                  setDragState({
+                    kind: 'text',
+                    id: text.id,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    originX: text.x,
+                    originY: text.y,
+                    moved: false,
+                  });
+                }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
                   const next = window.prompt('Sửa chữ ghi chú:', text.text);
@@ -1403,6 +1481,55 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
         </div>
       )}
 
+      {selectedCanvasText && (
+        <div className="absolute right-3 top-3 flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 p-1.5 shadow-sm dark:border-slate-700 dark:bg-slate-900/95">
+          <input
+            value={selectedCanvasText.text}
+            onChange={(e) => useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, { text: e.target.value })}
+            className="w-36 rounded-md border border-slate-200 px-2 py-1 text-xs outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800"
+            aria-label="Nội dung chữ"
+          />
+          <button
+            type="button"
+            onClick={() => useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, { fontSize: Math.max(8, selectedCanvasText.fontSize - 2) })}
+            className="rounded-md px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+          >A−</button>
+          <span className="min-w-8 text-center font-mono text-[11px] text-slate-500">{selectedCanvasText.fontSize}</span>
+          <button
+            type="button"
+            onClick={() => useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, { fontSize: Math.min(96, selectedCanvasText.fontSize + 2) })}
+            className="rounded-md px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+          >A+</button>
+          <input
+            type="color"
+            value={selectedCanvasText.color}
+            onChange={(e) => useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, { color: e.target.value })}
+            className="h-7 w-8 cursor-pointer rounded border-0 bg-transparent p-0"
+            aria-label="Màu chữ"
+          />
+          <button
+            type="button"
+            onClick={() => setTextClipboard({ text: selectedCanvasText.text, fontSize: selectedCanvasText.fontSize, color: selectedCanvasText.color })}
+            className="rounded-md px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+          >Copy</button>
+          {textClipboard && (
+            <button
+              type="button"
+              onClick={() => addCanvasText({ x: selectedCanvasText.x + 24, y: selectedCanvasText.y + 24, text: textClipboard.text, fontSize: textClipboard.fontSize, color: textClipboard.color })}
+              className="rounded-md px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            >Paste</button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              useCircuitStore.getState().deleteCanvasText(selectedCanvasText.id);
+              setSelectedCanvasTextId(null);
+            }}
+            className="rounded-md px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950"
+          >Xóa</button>
+        </div>
+      )}
+
       {/* Live simulation warning toast strip */}
       {isSimulating && simulationResult && simulationResult.warnings.length > 0 && (
         <div
@@ -1411,6 +1538,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
         >
           <p className="font-semibold">Cảnh báo mạch ({simulationResult.warnings.length})</p>
           <p className="mt-0.5 leading-snug">{simulationResult.warnings[0].message}</p>
+        </div>
+      )}
+
+      {!isSimulating && componentAuditWarnings.length > 0 && (
+        <div className="absolute bottom-16 left-3 max-w-sm rounded-lg border border-amber-200 bg-white/95 px-3 py-2 text-[11px] text-amber-800 shadow-sm dark:border-amber-900/60 dark:bg-slate-900/95 dark:text-amber-300">
+          <p className="font-semibold">Cần rà tham số ({componentAuditWarnings.length})</p>
+          <p className="mt-0.5 truncate">{componentAuditWarnings[0]}</p>
         </div>
       )}
 

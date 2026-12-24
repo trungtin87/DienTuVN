@@ -781,6 +781,40 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
       );
     }
 
+    case 'led_matrix_custom': {
+      const cols = Math.min(32, Math.max(2, properties.matrixCols ?? 8));
+      const rows = Math.min(32, Math.max(2, properties.matrixRows ?? 8));
+      const pattern = (properties.matrixPattern ?? '').split('\n');
+      const width = Math.min(240, cols * 10);
+      const height = Math.min(240, rows * 10);
+      const dots: React.ReactNode[] = [];
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const active = pattern[y]?.[x] === '1';
+          dots.push(
+            <circle
+              key={`${x}-${y}`}
+              cx={-width / 2 + 5 + x * 10}
+              cy={-height / 2 + 5 + y * 10}
+              r={3.2}
+              fill={active ? (properties.matrixColor ?? '#ef4444') : '#334155'}
+              stroke={active ? '#fecaca' : '#1e293b'}
+              strokeWidth={0.6}
+            />
+          );
+        }
+      }
+      return (
+        <g>
+          <rect x={-width / 2 - 8} y={-height / 2 - 8} width={width + 16} height={height + 16} rx={5} fill="#0f172a" stroke="#475569" strokeWidth={2} />
+          {dots}
+          {[['vcc', -40], ['gnd', -20], ['din', 20], ['clk', 40]].map(([pin, x]) => (
+            <line key={String(pin)} x1={Number(x)} y1={height / 2 + 8} x2={Number(x)} y2={height / 2 + 22} stroke="#94a3b8" strokeWidth={2.5} />
+          ))}
+        </g>
+      );
+    }
+
     case 'led_7seg': {
       const segs = isSimulating
         ? simResult?.segments ?? { a: false, b: false, c: false, d: false, e: false, f: false, g: false }

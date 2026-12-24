@@ -33,6 +33,7 @@ export type ComponentType =
   // Digital Display Outputs
   | 'led_rgb'
   | 'led_7seg'
+  | 'led_matrix_custom'
   | 'lcd_16x2'
   // AC Power & Industrial Protection/Control
   | 'ac_source_1p'
@@ -324,6 +325,14 @@ export interface CircuitComponentProperties {
   pixelColor?: string;
   /** 4-digit 7-seg clock display value (e.g. '1234') */
   displayText?: string;
+  /** Custom LED matrix column count */
+  matrixCols?: number;
+  /** Custom LED matrix row count */
+  matrixRows?: number;
+  /** LED matrix active-cell pattern, one row per line */
+  matrixPattern?: string;
+  /** Custom LED matrix dot color */
+  matrixColor?: string;
 }
 
 export interface CircuitComponent {
@@ -398,6 +407,7 @@ export interface CircuitProject {
   blocklyState?: Record<string, unknown> | null;
   /** Blockly workspace JSON states keyed by programmable chip component ID */
   blocklyStates?: Record<string, Record<string, unknown>>;
+  arduinoCodeByMcu?: Record<string, string>;
 }
 
 export type ComponentStatus =

@@ -155,6 +155,7 @@ interface CircuitState {
   canvasTexts: CanvasText[];
   blocklyState: Record<string, unknown> | null;
   blocklyStates: Record<string, Record<string, unknown>>;
+  arduinoCodeByMcu: Record<string, string>;
   activeMcuId: string | null;
   codeDrawerOpen: boolean;
   gridMode: 'dots' | 'lines' | 'dashed' | 'hidden';
@@ -187,6 +188,7 @@ interface CircuitState {
   toggleCodeDrawer: () => void;
   setBlocklyState: (state: Record<string, unknown> | null) => void;
   setBlocklyStateForMcu: (mcuId: string, state: Record<string, unknown> | null) => void;
+  setArduinoCodeForMcu: (mcuId: string, code: string) => void;
   setActiveMcuId: (mcuId: string | null) => void;
   setGridMode: (mode: 'dots' | 'lines' | 'dashed' | 'hidden') => void;
   setSnapToGridEnabled: (enabled: boolean) => void;
@@ -328,7 +330,8 @@ function persist(
   blocklyState: Record<string, unknown> | null,
   junctions: WireJunction[] = [],
   blocklyStates?: Record<string, Record<string, unknown>>,
-  canvasTexts?: CanvasText[]
+  canvasTexts?: CanvasText[],
+  arduinoCodeByMcu?: Record<string, string>
 ) {
   if (typeof window !== 'undefined') {
     const stored = loadProjectFromStorage();
@@ -343,6 +346,7 @@ function persist(
       canvasTexts: nextCanvasTexts,
       blocklyState,
       blocklyStates: nextBlocklyStates,
+      arduinoCodeByMcu: arduinoCodeByMcu ?? stored?.arduinoCodeByMcu ?? {},
     });
   }
 }
@@ -355,6 +359,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   canvasTexts: initialProject.canvasTexts ?? [],
   blocklyState: initialProject.blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE,
   blocklyStates: initialProject.blocklyStates ?? {},
+  arduinoCodeByMcu: initialProject.arduinoCodeByMcu ?? {},
   activeMcuId: null,
   codeDrawerOpen: false,
   gridMode: 'dots',
@@ -418,6 +423,13 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     set({ blocklyStates: nextStates, activeMcuId: mcuId });
     persist(projectName, components, wires, blocklyState, junctions, nextStates, canvasTexts);
     if (isSimulating) syncMcuRunnersProgram(components, blocklyState, nextStates);
+  },
+
+  setArduinoCodeForMcu: (mcuId, code) => {
+    const state = get();
+    const next = { ...state.arduinoCodeByMcu, [mcuId]: code };
+    set({ arduinoCodeByMcu: next });
+    persist(state.projectName, state.components, state.wires, state.blocklyState, state.junctions, state.blocklyStates, state.canvasTexts, next);
   },
 
   setActiveMcuId: (mcuId) => set({ activeMcuId: mcuId }),
@@ -1524,6 +1536,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const nextBlockly = project.blocklyState ?? state.blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE;
     const nextBlocklyStates = project.blocklyStates ?? state.blocklyStates ?? {};
     const nextCanvasTexts = project.canvasTexts ?? state.canvasTexts ?? [];
+    const nextArduinoCode = project.arduinoCodeByMcu ?? state.arduinoCodeByMcu ?? {};
     const nextJunctions = (project.junctions ?? []).map((j) => ({ ...j, wireIds: [...j.wireIds] }));
     if (state.isSimulating) {
       resetTransientRuntime(project.components, nextBlockly, nextBlocklyStates);
@@ -1546,6 +1559,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       blocklyState: nextBlockly,
       blocklyStates: nextBlocklyStates,
       canvasTexts: nextCanvasTexts,
+      arduinoCodeByMcu: nextArduinoCode,
       selection: null,
       pendingWireFrom: null,
       simulationResult: nextSim,
@@ -1567,6 +1581,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       junctions: [],
       canvasTexts: [],
       blocklyStates: {},
+      arduinoCodeByMcu: {},
       activeMcuId: null,
       selection: null,
       pendingWireFrom: null,
@@ -1577,7 +1592,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   },
 
   getProjectSnapshot: () => {
-    const { projectName, components, wires, junctions, canvasTexts, blocklyState, blocklyStates } = get();
+    const { projectName, components, wires, junctions, canvasTexts, blocklyState, blocklyStates, arduinoCodeByMcu } = get();
     return {
       project_name: projectName,
       version: '1.0',
@@ -1587,6 +1602,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       canvasTexts,
       blocklyState,
       blocklyStates,
+      arduinoCodeByMcu,
     };
   },
 }));

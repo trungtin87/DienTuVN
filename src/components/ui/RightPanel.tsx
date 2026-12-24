@@ -728,6 +728,15 @@ export const RightPanel: React.FC = () => {
               />
             );
           })}
+          <label className="h-6 w-6 overflow-hidden rounded-full border-2 border-slate-300 dark:border-slate-600" title="Màu tùy chỉnh">
+            <input
+              type="color"
+              value={activeWireColor}
+              onChange={(e) => setActiveWireColor(e.target.value)}
+              className="h-8 w-8 cursor-pointer border-0 bg-transparent p-0"
+              aria-label="Chọn màu dây tùy chỉnh"
+            />
+          </label>
         </div>
       </div>
 
@@ -843,6 +852,15 @@ export const RightPanel: React.FC = () => {
                   aria-label={`Đổi màu dây sang ${c.name}`}
                 />
               ))}
+              <label className="h-6 w-6 overflow-hidden rounded-full border-2 border-slate-300 dark:border-slate-600" title="Màu tùy chỉnh">
+                <input
+                  type="color"
+                  value={selectedWire.color}
+                  onChange={(e) => updateWireColor(selectedWire.id, e.target.value)}
+                  className="h-8 w-8 cursor-pointer border-0 bg-transparent p-0"
+                  aria-label="Chọn màu dây tùy chỉnh"
+                />
+              </label>
             </div>
           </div>
 
@@ -1404,6 +1422,60 @@ export const RightPanel: React.FC = () => {
               }
               className="mt-1.5 w-full accent-sky-600"
             />
+          </div>
+        )}
+
+        {selectedComp.type === 'led_matrix_custom' && (
+          <div className="space-y-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">Cấu hình ma trận LED</p>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-[11px] text-slate-600 dark:text-slate-300">
+                Số cột
+                <input
+                  type="number"
+                  min={2}
+                  max={32}
+                  value={props.matrixCols ?? 8}
+                  onChange={(e) => {
+                    const cols = Math.min(32, Math.max(2, Number(e.target.value) || 2));
+                    updateComponentProperties(selectedComp.id, { matrixCols: cols }, false);
+                  }}
+                  className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+              </label>
+              <label className="text-[11px] text-slate-600 dark:text-slate-300">
+                Số hàng
+                <input
+                  type="number"
+                  min={2}
+                  max={32}
+                  value={props.matrixRows ?? 8}
+                  onChange={(e) => {
+                    const rows = Math.min(32, Math.max(2, Number(e.target.value) || 2));
+                    updateComponentProperties(selectedComp.id, { matrixRows: rows }, false);
+                  }}
+                  className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+              </label>
+            </div>
+            <label className="block text-[11px] text-slate-600 dark:text-slate-300">
+              Ma trận điểm (1 sáng, 0 tắt)
+              <textarea
+                value={props.matrixPattern ?? ''}
+                onChange={(e) => updateComponentProperties(selectedComp.id, { matrixPattern: e.target.value.replace(/[^01\n]/g, '') }, false)}
+                rows={6}
+                className="mt-1 w-full resize-y rounded-md border border-slate-300 px-2 py-1.5 font-mono text-xs leading-4 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </label>
+            <label className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+              Màu LED
+              <input
+                type="color"
+                value={props.matrixColor ?? '#ef4444'}
+                onChange={(e) => updateComponentProperties(selectedComp.id, { matrixColor: e.target.value }, false)}
+                className="h-8 w-12 cursor-pointer rounded border-0 bg-transparent p-0"
+              />
+            </label>
           </div>
         )}
 
