@@ -14,18 +14,17 @@ test('Every component in PALETTE_GROUPS has a valid definition and non-empty pin
   }
 });
 
-test('Quick Finder finds newly added catalog components including NeoPixel, Everyday Objects, Microcontrollers, Logic ICs', () => {
-  assert.ok(searchComponents('neopixel ring 24').some((d) => d.type === 'neopixel_ring_24'));
-  assert.ok(searchComponents('neopixel strip 20').some((d) => d.type === 'neopixel_strip_20'));
-  assert.ok(searchComponents('khoai tay').some((d) => d.type === 'potato_battery'));
+test('Quick Finder finds kept catalog components cleanly without CSV noise', () => {
+  assert.equal(searchComponents('lcd')[0]?.type, 'lcd_16x2');
+  assert.ok(searchComponents('neopixel ring 12').some((d) => d.type === 'neopixel_ring_12'));
+  assert.ok(searchComponents('neopixel strip 8').some((d) => d.type === 'neopixel_strip_8'));
   assert.ok(searchComponents('arduino uno').some((d) => d.type === 'arduino_uno'));
-  assert.ok(searchComponents('micro:bit').some((d) => d.type === 'microbit'));
-  assert.ok(searchComponents('74hc595').some((d) => d.type === 'ic_74595'));
-  assert.ok(searchComponents('cd4017').some((d) => d.type === 'ic_cd4017'));
-  assert.ok(searchComponents('l293d').some((d) => d.type === 'l293d'));
   assert.ok(searchComponents('tmp36').some((d) => d.type === 'tmp36'));
+  assert.ok(searchComponents('pir').some((d) => d.type === 'pir_sensor'));
+  assert.ok(searchComponents('do am dat').some((d) => d.type === 'soil_moisture_sensor'));
   assert.ok(searchComponents('oscilloscope').some((d) => d.type === 'oscilloscope'));
-  assert.ok(searchComponents('usb').some((d) => d.type === 'usb_a'));
+  assert.ok(searchComponents('mosfet p').some((d) => d.type === 'mosfet_p'));
+  assert.ok(searchComponents('3.3v').some((d) => d.type === 'reg_3v3'));
 });
 
 test('projectPointToPolyline snaps cleanly onto orthogonal wire segments and splits waypoints', () => {
@@ -69,22 +68,65 @@ test('wire_junction merges three branches into one electrical node and satisfies
   assert.ok(Math.abs(res.totalCurrent - 0.02) < 1e-3);
 });
 
-test('Everyday objects and new breadboards simulate accurately', () => {
+test('Kept catalog sensors (TMP36, PIR, Soil Moisture), reg_3v3, mosfet_p, and breadboard_large simulate real physics', () => {
   const components: CircuitComponent[] = [
-    { id: 'bat_1', type: 'battery_1v5', x: 0, y: 0, rotation: 0, properties: { voltage: 1.5 } },
-    { id: 'clip', type: 'paperclip', x: 100, y: 0, rotation: 0, properties: { resistance: 0.05 } },
-    { id: 'bulb', type: 'light_bulb', x: 200, y: 0, rotation: 0, properties: { resistance: 15 } },
-    { id: 'bb_l', type: 'breadboard_large', x: 0, y: 200, rotation: 0, properties: {} },
+    { id: 'bat_1', type: 'battery_9v', x: 0, y: 0, rotation: 0, properties: { voltage: 9 } },
+    { id: 'reg_1', type: 'reg_3v3', x: 100, y: 0, rotation: 0, properties: {} },
+    { id: 'r_load', type: 'resistor', x: 220, y: 0, rotation: 0, properties: { resistance: 330 } },
+    { id: 'tmp_1', type: 'tmp36', x: 0, y: 120, rotation: 0, properties: { temperatureC: 25 } },
+    { id: 'pir_1', type: 'pir_sensor', x: 120, y: 120, rotation: 0, properties: { motionDetected: true } },
+    { id: 'soil_1', type: 'soil_moisture_sensor', x: 240, y: 120, rotation: 0, properties: { soilMoisture: 50 } },
+    { id: 'bb_l', type: 'breadboard_large', x: 0, y: 260, rotation: 0, properties: {} },
   ];
   const wires: Wire[] = [
-    { id: 'w1', from: { componentId: 'bat_1', pin: 'pos' }, to: { componentId: 'clip', pin: 'p1' }, color: '#ef4444' },
-    { id: 'w2', from: { componentId: 'clip', pin: 'p2' }, to: { componentId: 'bulb', pin: 'p1' }, color: '#ef4444' },
-    { id: 'w3', from: { componentId: 'bulb', pin: 'p2' }, to: { componentId: 'bat_1', pin: 'neg' }, color: '#334155' },
+    { id: 'w1', from: { componentId: 'bat_1', pin: 'pos' }, to: { componentId: 'reg_1', pin: 'in' }, color: '#ef4444' },
+    { id: 'w2', from: { componentId: 'reg_1', pin: 'gnd' }, to: { componentId: 'bat_1', pin: 'neg' }, color: '#334155' },
+    { id: 'w3', from: { componentId: 'reg_1', pin: 'out' }, to: { componentId: 'r_load', pin: 'p1' }, color: '#0284c7' },
+    { id: 'w4', from: { componentId: 'r_load', pin: 'p2' }, to: { componentId: 'bat_1', pin: 'neg' }, color: '#334155' },
+    { id: 'w5', from: { componentId: 'bat_1', pin: 'pos' }, to: { componentId: 'tmp_1', pin: 'vcc' }, color: '#ef4444' },
+    { id: 'w6', from: { componentId: 'tmp_1', pin: 'gnd' }, to: { componentId: 'bat_1', pin: 'neg' }, color: '#334155' },
+    { id: 'w7', from: { componentId: 'bat_1', pin: 'pos' }, to: { componentId: 'pir_1', pin: 'vcc' }, color: '#ef4444' },
+    { id: 'w8', from: { componentId: 'pir_1', pin: 'gnd' }, to: { componentId: 'bat_1', pin: 'neg' }, color: '#334155' },
+    { id: 'w9', from: { componentId: 'bat_1', pin: 'pos' }, to: { componentId: 'soil_1', pin: 'vcc' }, color: '#ef4444' },
+    { id: 'w10', from: { componentId: 'soil_1', pin: 'gnd' }, to: { componentId: 'bat_1', pin: 'neg' }, color: '#334155' },
   ];
   const res = solveCircuit(components, wires);
-  assert.ok(res.components.bulb.current > 0.09 && res.components.bulb.current < 0.11);
+  assert.ok(Math.abs((res.components.reg_1.pinVoltages.out ?? 0) - 3.3) < 0.15);
+  assert.ok(Math.abs((res.components.tmp_1.pinVoltages.vout ?? 0) - 0.75) < 0.1);
+  assert.ok(Math.abs((res.components.pir_1.pinVoltages.sig ?? 0) - 3.3) < 0.15);
+  assert.ok(Math.abs((res.components.soil_1.pinVoltages.sig ?? 0) - 2.7) < 0.15);
 
   const graph = buildCircuitGraph(components, wires);
   assert.equal(graph.pinToNode['bb_l:tp_0'], graph.pinToNode['bb_l:tp_15']);
   assert.equal(graph.pinToNode['bb_l:a1'], graph.pinToNode['bb_l:e1']);
+});
+
+test('mosfet_p conducts when gate is pulled below source by at least |Vgs(th)|', () => {
+  const build = (gateToGnd: boolean) => {
+    const components: CircuitComponent[] = [
+      { id: 'bat', type: 'battery_9v', x: 0, y: 0, rotation: 0, properties: { voltage: 9 } },
+      { id: 'mp', type: 'mosfet_p', x: 100, y: 0, rotation: 0, properties: { vgsThreshold: 2.5 } },
+      { id: 'r', type: 'resistor', x: 200, y: 0, rotation: 0, properties: { resistance: 90 } },
+    ];
+    const wires: Wire[] = [
+      { id: 'w1', from: { componentId: 'bat', pin: 'pos' }, to: { componentId: 'mp', pin: 's' }, color: '#ef4444' },
+      { id: 'w2', from: { componentId: 'mp', pin: 'd' }, to: { componentId: 'r', pin: 'p1' }, color: '#ef4444' },
+      { id: 'w3', from: { componentId: 'r', pin: 'p2' }, to: { componentId: 'bat', pin: 'neg' }, color: '#334155' },
+      {
+        id: 'w4',
+        from: { componentId: 'mp', pin: 'g' },
+        to: { componentId: 'bat', pin: gateToGnd ? 'neg' : 'pos' },
+        color: '#0284c7',
+      },
+    ];
+    return solveCircuit(components, wires);
+  };
+
+  const onRes = build(true);
+  assert.equal(onRes.components.mp.status, 'on');
+  assert.ok(onRes.components.r.current > 0.09);
+
+  const offRes = build(false);
+  assert.equal(offRes.components.mp.status, 'cutoff');
+  assert.ok(offRes.components.r.current < 1e-4);
 });

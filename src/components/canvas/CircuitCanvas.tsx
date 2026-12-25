@@ -1,5 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minus, Plus } from 'lucide-react';
+import {
+  AlertTriangle,
+  BookmarkPlus,
+  BoxSelect,
+  ChevronDown,
+  ChevronUp,
+  Group,
+  Maximize2,
+  Minus,
+  PanelRightOpen,
+  Plus,
+  Unlink,
+  X,
+} from 'lucide-react';
 import {
   COMPONENT_DEFS,
   formatCurrent,
@@ -16,6 +29,7 @@ import {
   type AlignmentGuide,
   type Point2D,
 } from '../../utils/wireGeometry';
+import { getDefaultDesignatorOffset, getDesignatorPrefix } from '../../utils/designator';
 import { PartSymbol } from '../parts/PartSymbol';
 import {
   buildOrthogonalPath,
@@ -23,6 +37,41 @@ import {
   pointsToRoundedPath,
   WireRenderer,
 } from './WireRenderer';
+
+function getTextFontFamilyCss(family?: 'mono' | 'sans' | 'serif'): string {
+  switch (family) {
+    case 'sans':
+      return 'ui-sans-serif, system-ui, -apple-system, sans-serif';
+    case 'serif':
+      return 'ui-serif, Georgia, Cambria, serif';
+    default:
+      return 'ui-monospace, SFMono-Regular, Menlo, monospace';
+  }
+}
+
+function estimateTextMetrics(text: {
+  text: string;
+  fontSize: number;
+  fontFamily?: 'mono' | 'sans' | 'serif';
+  bold?: boolean;
+}) {
+  const charFactor =
+    text.fontFamily === 'sans' ? 0.56 : text.fontFamily === 'serif' ? 0.58 : 0.63;
+  const boldBoost = text.bold ? 1.07 : 1;
+  const contentLen = Math.max(1, text.text.length);
+  const w = Math.max(36, contentLen * text.fontSize * charFactor * boldBoost);
+  const h = Math.max(16, text.fontSize * 1.25);
+  const padX = 8;
+  const padY = 5;
+  return {
+    x: -padX,
+    y: -h + text.fontSize * 0.12 - padY,
+    width: w + padX * 2,
+    height: h + padY * 2,
+    cx: (-padX + (w + padX)) / 2,
+    cy: (-h + text.fontSize * 0.12 - padY + (text.fontSize * 0.12 + padY)) / 2,
+  };
+}
 
 interface ViewBox {
   x: number;
@@ -35,9 +84,15 @@ const MAX_ZOOM = 2.4;
 
 interface CircuitCanvasProps {
   cursorWorldRef?: React.MutableRefObject<{ x: number; y: number } | null>;
+  rightPanelOpen?: boolean;
+  onToggleRightPanel?: () => void;
 }
 
-export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) => {
+export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
+  cursorWorldRef,
+  rightPanelOpen = true,
+  onToggleRightPanel,
+}) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const {
     components,
@@ -60,6 +115,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
     activeWireColor,
     setSelection,
     toggleSelectComponent,
+    setSelectedComponentIds,
+    clearMultiSelection,
+    groupSelectedComponents,
+    ungroupComponents,
+    saveGroupTemplate,
+    insertGroupTemplate,
     setPendingWireFrom,
     addPendingWaypoint,
     popPendingWaypoint,
@@ -87,14 +148,49 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
   const [hoveredPin, setHoveredPin] = useState<string | null>(null);
   const [hoveredWireSnap, setHoveredWireSnap] = useState<{ wireId: string; x: number; y: number } | null>(null);
   const [selectedCanvasTextId, setSelectedCanvasTextId] = useState<string | null>(null);
+  const [warningExpanded, setWarningExpanded] = useState(true);
+  const [auditExpanded, setAuditExpanded] = useState(false);
+  const [marqueeMode, setMarqueeMode] = useState(false);
+  const [marqueeBox, setMarqueeBox] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
+  const [draftText, setDraftText] = useState<{
+    id?: string;
+    x: number;
+    y: number;
+    value: string;
+  } | null>(null);
+
+  // Tự đóng thanh sửa chữ/nhãn PCB khi người dùng chuyển sang chọn linh kiện hoặc dây dẫn
+  useEffect(() => {
+    if (selection) {
+      setSelectedCanvasTextId(null);
+      setEditingDesignatorId(null);
+    }
+  }, [selection]);
+  const [editingDesignatorId, setEditingDesignatorId] = useState<string | null>(null);
   const [textClipboard, setTextClipboard] = useState<{
     text: string;
     fontSize: number;
     color: string;
+    fontFamily?: 'mono' | 'sans' | 'serif';
+    bold?: boolean;
+    italic?: boolean;
+    rotation?: number;
+    bgColor?: string;
+    borderColor?: string;
   } | null>(null);
   const [smartGuides, setSmartGuides] = useState<AlignmentGuide[]>([]);
   const [dragState, setDragState] = useState<{
-    kind: 'component' | 'pan' | 'waypoint' | 'segment' | 'text';
+    kind:
+      | 'component'
+      | 'pan'
+      | 'marquee'
+      | 'waypoint'
+      | 'segment'
+      | 'text'
+      | 'text-resize'
+      | 'text-rotate'
+      | 'designator';
     id?: string;
     groupId?: string;
     wireId?: string;
@@ -104,6 +200,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
     startClientY: number;
     originX: number;
     originY: number;
+    originFontSize?: number;
+    originAngle?: number;
+    centerX?: number;
+    centerY?: number;
+    startDist?: number;
+    startAngle?: number;
     moved: boolean;
   } | null>(null);
 
@@ -170,7 +272,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
   const snapReferencePoints = useMemo(() => {
     const pts: Point2D[] = [];
     for (const c of components) {
-      if (c.type === 'breadboard' || c.type === 'breadboard_small' || c.type === 'breadboard_large' || c.type === 'wire_junction') continue;
+      if (c.type === 'breadboard' || c.type === 'breadboard_large' || c.type === 'wire_junction') continue;
       const def = COMPONENT_DEFS[c.type];
       if (!def) continue;
       for (const p of def.pins) {
@@ -226,7 +328,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
       if (!selected) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
         event.preventDefault();
-        setTextClipboard({ text: selected.text, fontSize: selected.fontSize, color: selected.color });
+        setTextClipboard({
+          text: selected.text,
+          fontSize: selected.fontSize,
+          color: selected.color,
+          fontFamily: selected.fontFamily,
+          bold: selected.bold,
+          italic: selected.italic,
+          rotation: selected.rotation,
+          bgColor: selected.bgColor,
+          borderColor: selected.borderColor,
+        });
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v' && textClipboard) {
         event.preventDefault();
         const rect = svgRef.current?.getBoundingClientRect();
@@ -237,6 +349,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
           text: textClipboard.text,
           fontSize: textClipboard.fontSize,
           color: textClipboard.color,
+          fontFamily: textClipboard.fontFamily,
+          bold: textClipboard.bold,
+          italic: textClipboard.italic,
+          rotation: textClipboard.rotation,
+          bgColor: textClipboard.bgColor,
+          borderColor: textClipboard.borderColor,
         });
       } else if (event.key === 'Delete' || event.key === 'Backspace') {
         event.preventDefault();
@@ -359,8 +477,23 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
       if (pendingWireFrom) {
         const snap = getSnappedPoint(world, snapReferencePoints);
         setSmartGuides(snap.guides);
-      } else if (smartGuides.length > 0) {
-        setSmartGuides([]);
+        let bestSnap: { wireId: string; x: number; y: number; dist: number } | null = null;
+        for (const w of wires) {
+          const poly = polylineMap[w.id];
+          if (!poly || poly.length < 2) continue;
+          const proj = projectPointToPolyline(world, poly, GRID_SIZE / 2);
+          if (proj && proj.distance <= 18 && (!bestSnap || proj.distance < bestSnap.dist)) {
+            bestSnap = { wireId: w.id, x: proj.point.x, y: proj.point.y, dist: proj.distance };
+          }
+        }
+        if (bestSnap) {
+          setHoveredWireSnap({ wireId: bestSnap.wireId, x: bestSnap.x, y: bestSnap.y });
+        } else if (hoveredWireSnap) {
+          setHoveredWireSnap(null);
+        }
+      } else {
+        if (smartGuides.length > 0) setSmartGuides([]);
+        if (hoveredWireSnap) setHoveredWireSnap(null);
       }
       return;
     }
@@ -373,6 +506,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
         x: dragState.originX - dx,
         y: dragState.originY - dy,
       }));
+    } else if (dragState.kind === 'marquee') {
+      setMarqueeBox({
+        x1: dragState.originX,
+        y1: dragState.originY,
+        x2: world.x,
+        y2: world.y,
+      });
     } else if (dragState.kind === 'text' && dragState.id) {
       if (!dragState.moved && Math.hypot(dx, dy) > 2) {
         commitHistory();
@@ -384,6 +524,51 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
         x: snapToGridEnabled ? snapToGrid(nextX) : nextX,
         y: snapToGridEnabled ? snapToGrid(nextY) : nextY,
       });
+    } else if (dragState.kind === 'text-resize' && dragState.id) {
+      const cx = dragState.centerX ?? dragState.originX;
+      const cy = dragState.centerY ?? dragState.originY;
+      const startDist = Math.max(12, dragState.startDist ?? 24);
+      const curDist = Math.hypot(world.x - cx, world.y - cy);
+      const ratio = curDist / startDist;
+      const baseSize = dragState.originFontSize ?? 16;
+      const nextSize = Math.round(Math.min(96, Math.max(8, baseSize * ratio)));
+      if (!dragState.moved && Math.abs(nextSize - baseSize) >= 1) {
+        commitHistory();
+        setDragState((d) => (d ? { ...d, moved: true } : null));
+      }
+      useCircuitStore.getState().updateCanvasText(dragState.id, { fontSize: nextSize });
+    } else if (dragState.kind === 'text-rotate' && dragState.id) {
+      const cx = dragState.centerX ?? dragState.originX;
+      const cy = dragState.centerY ?? dragState.originY;
+      const curAngle = (Math.atan2(world.y - cy, world.x - cx) * 180) / Math.PI;
+      const delta = curAngle - (dragState.startAngle ?? 0);
+      let nextRot = (dragState.originAngle ?? 0) + delta;
+      // Chuẩn hóa về [-180, 180]
+      while (nextRot > 180) nextRot -= 360;
+      while (nextRot < -180) nextRot += 360;
+      if (e.shiftKey) {
+        nextRot = Math.round(nextRot / 45) * 45;
+      } else {
+        nextRot = Math.round(nextRot);
+      }
+      if (!dragState.moved && Math.abs(delta) > 1) {
+        commitHistory();
+        setDragState((d) => (d ? { ...d, moved: true } : null));
+      }
+      useCircuitStore.getState().updateCanvasText(dragState.id, { rotation: nextRot });
+    } else if (dragState.kind === 'designator' && dragState.id) {
+      if (!dragState.moved && Math.hypot(dx, dy) > 2) {
+        commitHistory();
+        setDragState((d) => (d ? { ...d, moved: true } : null));
+      }
+      updateComponentProperties(
+        dragState.id,
+        {
+          designatorOffsetX: Math.round(dragState.originX + dx),
+          designatorOffsetY: Math.round(dragState.originY + dy),
+        },
+        false
+      );
     } else if (dragState.kind === 'component' && dragState.id) {
       if (!dragState.moved && Math.hypot(dx, dy) > 3) {
         commitHistory();
@@ -455,38 +640,95 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
   };
 
   const handlePointerUp = () => {
+    if (dragState?.kind === 'marquee' && marqueeBox) {
+      const minX = Math.min(marqueeBox.x1, marqueeBox.x2);
+      const maxX = Math.max(marqueeBox.x1, marqueeBox.x2);
+      const minY = Math.min(marqueeBox.y1, marqueeBox.y2);
+      const maxY = Math.max(marqueeBox.y1, marqueeBox.y2);
+      if (maxX - minX > 6 || maxY - minY > 6) {
+        const hitIds = components
+          .filter((c) => c.x >= minX && c.x <= maxX && c.y >= minY && c.y <= maxY)
+          .map((c) => c.id);
+        setSelectedComponentIds(hitIds);
+      } else {
+        clearMultiSelection();
+      }
+      setMarqueeBox(null);
+      if (marqueeMode) setMarqueeMode(false);
+    } else if (dragState?.kind === 'designator' && dragState.id && !dragState.moved) {
+      setEditingDesignatorId(dragState.id);
+      setSelectedCanvasTextId(null);
+      setSelection(null);
+    }
     setDragState(null);
     setSmartGuides([]);
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (textPlacementMode && e.button === 0) {
+      e.preventDefault();
       const world = screenToWorld(e.clientX, e.clientY);
-      const text = window.prompt('Nhập chữ ghi chú trên mạch:');
-      if (text?.trim()) {
-        addCanvasText({
-          x: snapToGridEnabled ? snapToGrid(world.x) : world.x,
-          y: snapToGridEnabled ? snapToGrid(world.y) : world.y,
-          text: text.trim(),
-          fontSize: 16,
-          color: '#334155',
-        });
-      } else {
-        setTextPlacementMode(false);
-      }
+      const tx = snapToGridEnabled ? snapToGrid(world.x) : world.x;
+      const ty = snapToGridEnabled ? snapToGrid(world.y) : world.y;
+      setDraftText({ x: tx, y: ty, value: '' });
+      setTextPlacementMode(false);
+      setSelection(null);
       return;
     }
     if (e.button === 2 && pendingWireFrom) {
       setPendingWireFrom(null);
+      setHoveredWireSnap(null);
       return;
     }
     if (e.button !== 0 && e.button !== 1) return;
     if (pendingWireFrom) {
       if (e.button === 0) {
-        addPendingWaypoint(screenToWorld(e.clientX, e.clientY));
+        const world = screenToWorld(e.clientX, e.clientY);
+        let targetSnap = hoveredWireSnap;
+        if (!targetSnap) {
+          let bestDist = 18;
+          for (const w of wires) {
+            const poly = polylineMap[w.id];
+            if (!poly || poly.length < 2) continue;
+            const proj = projectPointToPolyline(world, poly, GRID_SIZE / 2);
+            if (proj && proj.distance <= bestDist) {
+              bestDist = proj.distance;
+              targetSnap = { wireId: w.id, x: proj.point.x, y: proj.point.y };
+            }
+          }
+        }
+        if (targetSnap) {
+          connectWireToWirePoint(
+            pendingWireFrom,
+            targetSnap.wireId,
+            targetSnap.x,
+            targetSnap.y,
+            pendingWaypoints.length > 0 ? pendingWaypoints : undefined
+          );
+          setHoveredWireSnap(null);
+          return;
+        }
+        addPendingWaypoint(world);
       } else {
         setPendingWireFrom(null);
+        setHoveredWireSnap(null);
       }
+      return;
+    }
+    setSelectedCanvasTextId(null);
+    setEditingDesignatorId(null);
+    if (e.button === 0 && (marqueeMode || e.shiftKey)) {
+      const world = screenToWorld(e.clientX, e.clientY);
+      setSelection(null);
+      setMarqueeBox({ x1: world.x, y1: world.y, x2: world.x, y2: world.y });
+      setDragState({
+        kind: 'marquee',
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        originX: world.x,
+        originY: world.y,
+        moved: false,
+      });
       return;
     }
     setSelection(null);
@@ -507,6 +749,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
       setPendingWireFrom(null);
       return;
     }
+    setSelectedCanvasTextId(null);
+    setEditingDesignatorId(null);
     if (e.shiftKey) {
       toggleSelectComponent(comp.id);
       return;
@@ -564,7 +808,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
   );
 
   const handleWirePointClick = useCallback(
-    (e: React.MouseEvent, wireId: string, clientX: number, clientY: number) => {
+    (e: React.MouseEvent | React.PointerEvent, wireId: string, clientX: number, clientY: number) => {
       if (!pendingWireFrom) return;
       e.stopPropagation();
       const poly = polylineMap[wireId];
@@ -580,7 +824,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
       );
       setHoveredWireSnap(null);
     },
-    [connectWireToWirePoint, pendingWaypoints, pendingWireFrom, polylineMap, screenToWorld]
+    [connectWireToWirePoint, pendingWaypoints, pendingWireFrom, polylineMap, screenToWorld, snapToGridEnabled]
   );
 
   const handleWireDoubleClick = useCallback(
@@ -685,10 +929,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
 
   const handleDrop = (e: React.DragEvent<SVGSVGElement>) => {
     e.preventDefault();
+    const world = screenToWorld(e.clientX, e.clientY);
+    const dropX = snapToGridEnabled ? snapToGrid(world.x) : world.x;
+    const dropY = snapToGridEnabled ? snapToGrid(world.y) : world.y;
+    const groupTplId = e.dataTransfer.getData('application/machky-group');
+    if (groupTplId) {
+      insertGroupTemplate(groupTplId, dropX, dropY);
+      return;
+    }
     const type = e.dataTransfer.getData('application/machky-component') as ComponentType;
     if (!type || !(type in COMPONENT_DEFS)) return;
-    const world = screenToWorld(e.clientX, e.clientY);
-    addComponent(type, snapToGridEnabled ? snapToGrid(world.x) : world.x, snapToGridEnabled ? snapToGrid(world.y) : world.y);
+    addComponent(type, dropX, dropY);
   };
 
   const handleDragOver = (e: React.DragEvent<SVGSVGElement>) => {
@@ -737,6 +988,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
 
   return (
     <div
+      ref={canvasBoxRef}
       className="relative flex-1 min-h-0 h-full overflow-hidden bg-slate-50 dark:bg-slate-950 select-none"
       data-testid="circuit-canvas-container"
       data-simulating={isSimulating ? 'true' : 'false'}
@@ -747,7 +999,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
       <svg
         ref={svgRef}
         className={`w-full h-full touch-none ${
-          dragState?.kind === 'pan' ? 'cursor-grabbing' : pendingWireFrom ? 'cursor-crosshair' : 'cursor-default'
+          dragState?.kind === 'pan'
+            ? 'cursor-grabbing'
+            : marqueeMode
+              ? 'cursor-crosshair'
+              : textPlacementMode
+                ? 'cursor-text'
+                : pendingWireFrom
+                  ? 'cursor-crosshair'
+                  : 'cursor-default'
         }`}
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handlePointerMove}
@@ -780,45 +1040,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
         </defs>
 
         <g transform={`scale(${view.zoom}) translate(${-view.x}, ${-view.y})`}>
-          <g aria-label="Chữ ghi chú trên mạch">
-            {canvasTexts.map((text) => (
-              <text
-                key={text.id}
-                x={text.x}
-                y={text.y}
-                fill={text.color}
-                fontSize={text.fontSize}
-                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                onPointerDown={(e) => {
-                  if (e.button !== 0) return;
-                  e.stopPropagation();
-                  setSelectedCanvasTextId(text.id);
-                  setDragState({
-                    kind: 'text',
-                    id: text.id,
-                    startClientX: e.clientX,
-                    startClientY: e.clientY,
-                    originX: text.x,
-                    originY: text.y,
-                    moved: false,
-                  });
-                }}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  const next = window.prompt('Sửa chữ ghi chú:', text.text);
-                  if (next === null) return;
-                  if (next.trim()) {
-                    useCircuitStore.getState().updateCanvasText(text.id, { text: next.trim() });
-                  } else {
-                    useCircuitStore.getState().deleteCanvasText(text.id);
-                  }
-                }}
-                className="cursor-text select-text"
-              >
-                {text.text}
-              </text>
-            ))}
-          </g>
           {/* Infinite-feeling blueprint grid */}
           {gridMode !== 'hidden' && (
             <rect
@@ -889,6 +1110,22 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
                 )
               )}
             </g>
+          )}
+
+          {/* Khung quét chọn nhiều linh kiện (Marquee box) */}
+          {marqueeBox && (
+            <rect
+              data-testid="marquee-select-box"
+              x={Math.min(marqueeBox.x1, marqueeBox.x2)}
+              y={Math.min(marqueeBox.y1, marqueeBox.y2)}
+              width={Math.abs(marqueeBox.x2 - marqueeBox.x1)}
+              height={Math.abs(marqueeBox.y2 - marqueeBox.y1)}
+              fill="rgba(14, 165, 233, 0.12)"
+              stroke="#0284c7"
+              strokeWidth={1.5 / view.zoom}
+              strokeDasharray={`${5 / view.zoom} ${4 / view.zoom}`}
+              pointerEvents="none"
+            />
           )}
 
           {/* Clickable crossings: bridge (unconnected) <-> solid junction dot (connected) */}
@@ -1047,7 +1284,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
                     simRes &&
                     comp.type !== 'multimeter' &&
                     comp.type !== 'breadboard' &&
-                    comp.type !== 'breadboard_small' &&
                     comp.type !== 'breadboard_large' &&
                     comp.type !== 'wire_junction' &&
                     comp.type !== 'oscilloscope' &&
@@ -1264,7 +1500,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
                     );
                     const isBreadboard =
                       comp.type === 'breadboard' ||
-                      comp.type === 'breadboard_small' ||
                       comp.type === 'breadboard_large';
                     const isJunction = comp.type === 'wire_junction';
                     const isMcu = comp.type === 'mcu' || comp.type === 'arduino_uno';
@@ -1457,6 +1692,268 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
               })}
             </g>
           )}
+          {/* Lớp nhãn ký hiệu linh kiện kiểu mạch in PCB thật (kéo thả vị trí độc lập) */}
+          <g aria-label="Nhãn ký hiệu linh kiện">
+            {components.map((comp) => {
+              if (comp.type === 'wire_junction' || comp.properties.designatorVisible === false) {
+                return null;
+              }
+              const des = comp.properties.designator?.trim() || getDesignatorPrefix(comp.type);
+              const defOff = getDefaultDesignatorOffset(comp.type);
+              const ox = comp.properties.designatorOffsetX ?? defOff.x;
+              const oy = comp.properties.designatorOffsetY ?? defOff.y;
+              const size = comp.properties.designatorSize ?? 11;
+              const fill = comp.properties.designatorColor || '#0369a1';
+              const isEditing = editingDesignatorId === comp.id;
+
+              return (
+                <g
+                  key={`des-${comp.id}`}
+                  transform={`translate(${comp.x + ox}, ${comp.y + oy})`}
+                  data-testid={`designator-${comp.id}`}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.stopPropagation();
+                    setSelectedCanvasTextId(null);
+                    setSelection(null);
+                    setDragState({
+                      kind: 'designator',
+                      id: comp.id,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      originX: ox,
+                      originY: oy,
+                      moved: false,
+                    });
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    setEditingDesignatorId(comp.id);
+                    setSelectedCanvasTextId(null);
+                    setSelection(null);
+                  }}
+                  className="cursor-move"
+                >
+                  {isEditing && (
+                    <rect
+                      x={-4}
+                      y={-size - 1}
+                      width={Math.max(24, des.length * size * 0.68 + 8)}
+                      height={size + 6}
+                      rx={3}
+                      fill="#0284c7"
+                      fillOpacity={0.14}
+                      stroke="#0284c7"
+                      strokeWidth={1.2}
+                      strokeDasharray="3 2"
+                      className="pointer-events-none"
+                    />
+                  )}
+                  <text
+                    x={0}
+                    y={0}
+                    fill={fill}
+                    fontSize={size}
+                    fontWeight={700}
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    style={{ paintOrder: 'stroke' }}
+                    className="stroke-slate-50 stroke-[3px] dark:stroke-slate-950 select-none"
+                  >
+                    {des}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+
+          {/* Lớp chữ ghi chú tùy chỉnh phong cách Illustrator (Bounding Box + 4 góc resize + tay xoay) */}
+          <g aria-label="Chữ ghi chú trên mạch">
+            {canvasTexts.map((text) => {
+              const isTextSelected = selectedCanvasTextId === text.id;
+              const box = estimateTextMetrics(text);
+              const rot = text.rotation ?? 0;
+              const hasBg = Boolean(text.bgColor && text.bgColor !== 'transparent');
+              const hasBorder = Boolean(text.borderColor && text.borderColor !== 'transparent');
+              const handleR = Math.max(4.5, 5.5 / view.zoom);
+              const rotateY = box.y - 22;
+
+              const corners = [
+                { key: 'nw', x: box.x, y: box.y, cursor: 'nwse-resize' },
+                { key: 'ne', x: box.x + box.width, y: box.y, cursor: 'nesw-resize' },
+                { key: 'sw', x: box.x, y: box.y + box.height, cursor: 'nesw-resize' },
+                { key: 'se', x: box.x + box.width, y: box.y + box.height, cursor: 'nwse-resize' },
+              ];
+
+              const startRotate = (e: React.PointerEvent) => {
+                e.stopPropagation();
+                if (e.button !== 0) return;
+                const worldPt = screenToWorld(e.clientX, e.clientY);
+                const centerX = text.x + box.cx;
+                const centerY = text.y + box.cy;
+                const startAngle =
+                  (Math.atan2(worldPt.y - centerY, worldPt.x - centerX) * 180) / Math.PI;
+                setDragState({
+                  kind: 'text-rotate',
+                  id: text.id,
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  originX: text.x,
+                  originY: text.y,
+                  originAngle: rot,
+                  centerX,
+                  centerY,
+                  startAngle,
+                  moved: false,
+                });
+              };
+
+              const startResize = (e: React.PointerEvent) => {
+                e.stopPropagation();
+                if (e.button !== 0) return;
+                const worldPt = screenToWorld(e.clientX, e.clientY);
+                const centerX = text.x + box.cx;
+                const centerY = text.y + box.cy;
+                const startDist = Math.hypot(worldPt.x - centerX, worldPt.y - centerY);
+                setDragState({
+                  kind: 'text-resize',
+                  id: text.id,
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  originX: text.x,
+                  originY: text.y,
+                  originFontSize: text.fontSize,
+                  centerX,
+                  centerY,
+                  startDist,
+                  moved: false,
+                });
+              };
+
+              return (
+                <g
+                  key={text.id}
+                  data-testid={`canvas-text-${text.id}`}
+                  transform={`translate(${text.x}, ${text.y}) rotate(${rot} ${box.cx} ${box.cy})`}
+                >
+                  {(hasBg || hasBorder) && (
+                    <rect
+                      x={box.x}
+                      y={box.y}
+                      width={box.width}
+                      height={box.height}
+                      rx={4}
+                      fill={hasBg ? text.bgColor : 'transparent'}
+                      stroke={hasBorder ? text.borderColor : 'none'}
+                      strokeWidth={hasBorder ? 1.5 : 0}
+                      className="pointer-events-none"
+                    />
+                  )}
+                  <text
+                    x={0}
+                    y={0}
+                    fill={text.color}
+                    fontSize={text.fontSize}
+                    fontWeight={text.bold ? 700 : 500}
+                    fontStyle={text.italic ? 'italic' : 'normal'}
+                    fontFamily={getTextFontFamilyCss(text.fontFamily)}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      e.stopPropagation();
+                      setSelection(null);
+                      setEditingDesignatorId(null);
+                      setSelectedCanvasTextId(text.id);
+                      setDragState({
+                        kind: 'text',
+                        id: text.id,
+                        startClientX: e.clientX,
+                        startClientY: e.clientY,
+                        originX: text.x,
+                        originY: text.y,
+                        moved: false,
+                      });
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      setDraftText({ id: text.id, x: text.x, y: text.y, value: text.text });
+                    }}
+                    className="cursor-move select-none"
+                  >
+                    {text.text}
+                  </text>
+
+                  {isTextSelected && (
+                    <g data-testid={`text-bbox-${text.id}`}>
+                      {/* Khung chọn Bounding Box */}
+                      <rect
+                        x={box.x}
+                        y={box.y}
+                        width={box.width}
+                        height={box.height}
+                        rx={3}
+                        fill="#0284c7"
+                        fillOpacity={0.05}
+                        stroke="#0284c7"
+                        strokeWidth={1.4 / view.zoom}
+                        strokeDasharray="4 2"
+                        className="pointer-events-none"
+                      />
+                      {/* Cuống và tay xoay phía trên */}
+                      <line
+                        x1={box.cx}
+                        y1={box.y}
+                        x2={box.cx}
+                        y2={rotateY}
+                        stroke="#0284c7"
+                        strokeWidth={1.3 / view.zoom}
+                        className="pointer-events-none"
+                      />
+                      <g
+                        transform={`translate(${box.cx}, ${rotateY})`}
+                        onPointerDown={startRotate}
+                        className="cursor-grab active:cursor-grabbing"
+                        role="button"
+                        aria-label="Kéo để xoay chữ"
+                      >
+                        <title>Kéo để xoay (giữ Shift để bắt góc 45°)</title>
+                        <circle r={handleR * 2.2} fill="transparent" />
+                        <circle
+                          r={handleR * 1.1}
+                          fill="#ffffff"
+                          stroke="#0284c7"
+                          strokeWidth={1.8 / view.zoom}
+                        />
+                        <circle r={handleR * 0.35} fill="#0284c7" />
+                      </g>
+                      {/* 4 điểm neo ở 4 góc để kéo phóng to / thu nhỏ tỷ lệ chữ */}
+                      {corners.map((corner) => (
+                        <g
+                          key={corner.key}
+                          transform={`translate(${corner.x}, ${corner.y})`}
+                          onPointerDown={startResize}
+                          style={{ cursor: corner.cursor }}
+                          data-testid={`text-handle-${corner.key}`}
+                          role="button"
+                          aria-label={`Kéo góc ${corner.key} để đổi cỡ chữ`}
+                        >
+                          <circle r={handleR * 2.2} fill="transparent" />
+                          <rect
+                            x={-handleR}
+                            y={-handleR}
+                            width={handleR * 2}
+                            height={handleR * 2}
+                            rx={1.5}
+                            fill="#ffffff"
+                            stroke="#0284c7"
+                            strokeWidth={1.6 / view.zoom}
+                          />
+                        </g>
+                      ))}
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+          </g>
         </g>
       </svg>
 
@@ -1474,138 +1971,697 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({ cursorWorldRef }) 
         </div>
       )}
 
-      {/* Pending wire banner hint */}
-      {pendingWireFrom && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-sm whitespace-nowrap">
-          Nhấn lên dây để tạo nút nối · Nhấn vùng trống để đặt điểm bẻ góc · Backspace lùi điểm · Esc/chuột phải hủy
-        </div>
-      )}
+      {/* Khung lớp phủ phía trên: xếp chồng tự động, tuyệt đối không đè lên nhau trên desktop và mobile */}
+      <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-20 flex flex-col gap-2">
+        {/* Hàng 1: Cảnh báo mạch (thu gọn được) + chế độ thao tác + nút mở lại bảng bên phải */}
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex flex-wrap items-start gap-2 max-w-full">
+            {isSimulating && simulationResult && simulationResult.warnings.length > 0 && (
+              <div
+                role="alert"
+                className="pointer-events-auto max-w-[min(420px,calc(100vw-24px))] rounded-lg border border-red-200 bg-white/95 text-xs text-red-700 shadow-sm dark:border-red-900/60 dark:bg-slate-900/95 dark:text-red-300"
+              >
+                <button
+                  type="button"
+                  onClick={() => setWarningExpanded((v) => !v)}
+                  aria-expanded={warningExpanded}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left font-semibold cursor-pointer"
+                >
+                  <span className="flex items-center gap-1.5 whitespace-nowrap">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    Cảnh báo mạch ({simulationResult.warnings.length})
+                  </span>
+                  {warningExpanded ? (
+                    <ChevronUp className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                  )}
+                </button>
+                {warningExpanded && (
+                  <p className="border-t border-red-100 px-3 py-1.5 leading-snug dark:border-red-900/40">
+                    {simulationResult.warnings[0].message}
+                  </p>
+                )}
+              </div>
+            )}
 
-      {selectedCanvasText && (
-        <div className="absolute right-3 top-3 flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 p-1.5 shadow-sm dark:border-slate-700 dark:bg-slate-900/95">
-          <input
-            value={selectedCanvasText.text}
-            onChange={(e) => useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, { text: e.target.value })}
-            className="w-36 rounded-md border border-slate-200 px-2 py-1 text-xs outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800"
-            aria-label="Nội dung chữ"
-          />
-          <button
-            type="button"
-            onClick={() => useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, { fontSize: Math.max(8, selectedCanvasText.fontSize - 2) })}
-            className="rounded-md px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-          >A−</button>
-          <span className="min-w-8 text-center font-mono text-[11px] text-slate-500">{selectedCanvasText.fontSize}</span>
-          <button
-            type="button"
-            onClick={() => useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, { fontSize: Math.min(96, selectedCanvasText.fontSize + 2) })}
-            className="rounded-md px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-          >A+</button>
-          <input
-            type="color"
-            value={selectedCanvasText.color}
-            onChange={(e) => useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, { color: e.target.value })}
-            className="h-7 w-8 cursor-pointer rounded border-0 bg-transparent p-0"
-            aria-label="Màu chữ"
-          />
-          <button
-            type="button"
-            onClick={() => setTextClipboard({ text: selectedCanvasText.text, fontSize: selectedCanvasText.fontSize, color: selectedCanvasText.color })}
-            className="rounded-md px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-          >Copy</button>
-          {textClipboard && (
+            {pendingWireFrom && (
+              <div className="pointer-events-auto max-w-[calc(100vw-24px)] rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium leading-snug text-white shadow-sm">
+                <span className="hidden sm:inline">
+                  Nhấn lên dây để tạo nút nối · Nhấn vùng trống để đặt điểm bẻ góc · Backspace lùi · Esc/chuột phải hủy
+                </span>
+                <span className="inline-flex items-center gap-2 sm:hidden">
+                  <span>Chạm dây nối T hoặc chạm trống bẻ góc</span>
+                  <button
+                    type="button"
+                    onClick={() => setPendingWireFrom(null)}
+                    className="rounded bg-sky-700 px-1.5 py-0.5 text-[11px]"
+                  >
+                    Hủy
+                  </button>
+                </span>
+              </div>
+            )}
+
+            {textPlacementMode && (
+              <div className="pointer-events-auto flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm">
+                <span>Chạm vào vùng vẽ để chèn chữ</span>
+                <button
+                  type="button"
+                  onClick={() => setTextPlacementMode(false)}
+                  className="rounded bg-emerald-700 px-2 py-0.5 text-[11px] hover:bg-emerald-800 cursor-pointer"
+                >
+                  Hủy
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Nút nổi mở lại bảng bên phải khi đang ẩn trên desktop */}
+          {!rightPanelOpen && onToggleRightPanel && (
             <button
               type="button"
-              onClick={() => addCanvasText({ x: selectedCanvasText.x + 24, y: selectedCanvasText.y + 24, text: textClipboard.text, fontSize: textClipboard.fontSize, color: textClipboard.color })}
-              className="rounded-md px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-            >Paste</button>
+              onClick={onToggleRightPanel}
+              className="pointer-events-auto hidden md:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+              aria-label="Mở bảng linh kiện và thuộc tính"
+            >
+              <PanelRightOpen className="h-3.5 w-3.5" />
+              <span>Bảng linh kiện</span>
+            </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              useCircuitStore.getState().deleteCanvasText(selectedCanvasText.id);
-              setSelectedCanvasTextId(null);
-            }}
-            className="rounded-md px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950"
-          >Xóa</button>
         </div>
-      )}
 
-      {/* Live simulation warning toast strip */}
-      {isSimulating && simulationResult && simulationResult.warnings.length > 0 && (
-        <div
-          role="alert"
-          className="absolute top-3 left-3 max-w-md rounded-lg border border-red-200 bg-white/95 px-3.5 py-2 text-xs text-red-700 shadow-sm dark:border-red-900/60 dark:bg-slate-900/95 dark:text-red-300"
-        >
-          <p className="font-semibold">Cảnh báo mạch ({simulationResult.warnings.length})</p>
-          <p className="mt-0.5 leading-snug">{simulationResult.warnings[0].message}</p>
-        </div>
-      )}
-
-      {!isSimulating && componentAuditWarnings.length > 0 && (
-        <div className="absolute bottom-16 left-3 max-w-sm rounded-lg border border-amber-200 bg-white/95 px-3 py-2 text-[11px] text-amber-800 shadow-sm dark:border-amber-900/60 dark:bg-slate-900/95 dark:text-amber-300">
-          <p className="font-semibold">Cần rà tham số ({componentAuditWarnings.length})</p>
-          <p className="mt-0.5 truncate">{componentAuditWarnings[0]}</p>
-        </div>
-      )}
-
-      {/* Bottom-left compact zoom controls */}
-      <div className="absolute bottom-3 left-3 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white/95 p-1 shadow-sm dark:border-slate-800 dark:bg-slate-900/95">
-        <button
-          type="button"
-          onClick={() => setView((v) => ({ ...v, zoom: Math.max(MIN_ZOOM, v.zoom * 0.85) }))}
-          className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
-          aria-label="Thu nhỏ"
-          title="Thu nhỏ"
-        >
-          <Minus className="h-4 w-4" />
-        </button>
-        <span className="min-w-[44px] text-center font-mono text-xs font-medium tabular-nums text-slate-600 dark:text-slate-300">
-          {zoomPercent}%
-        </span>
-        <button
-          type="button"
-          onClick={() => setView((v) => ({ ...v, zoom: Math.min(MAX_ZOOM, v.zoom * 1.18) }))}
-          className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
-          aria-label="Phóng to"
-          title="Phóng to"
-        >
-          <Plus className="h-4 w-4" />
-        </button>
-        <div className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700" />
-        <button
-          type="button"
-          onClick={fitToView}
-          className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
-          aria-label="Vừa khung hình"
-          title="Vừa khung hình"
-        >
-          <Maximize2 className="h-3.5 w-3.5" />
-        </button>
+        {/* Hàng 2: Thanh công cụ thuộc tính chữ kiểu Illustrator */}
+        {selectedCanvasText && (
+          <div
+            data-testid="text-property-toolbar"
+            className="pointer-events-auto flex w-fit max-w-full flex-wrap items-center gap-1.5 self-end rounded-lg border border-slate-200 bg-white/95 p-1.5 shadow-md backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/95"
+          >
+            <input
+              value={selectedCanvasText.text}
+              onChange={(e) =>
+                useCircuitStore
+                  .getState()
+                  .updateCanvasText(selectedCanvasText.id, { text: e.target.value })
+              }
+              className="w-28 sm:w-36 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              aria-label="Nội dung chữ"
+            />
+            <select
+              value={selectedCanvasText.fontFamily ?? 'mono'}
+              onChange={(e) =>
+                useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, {
+                  fontFamily: e.target.value as 'mono' | 'sans' | 'serif',
+                })
+              }
+              aria-label="Font chữ"
+              className="rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[11px] text-slate-700 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <option value="mono">Mono</option>
+              <option value="sans">Sans</option>
+              <option value="serif">Serif</option>
+            </select>
+            <button
+              type="button"
+              onClick={() =>
+                useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, {
+                  bold: !selectedCanvasText.bold,
+                })
+              }
+              aria-pressed={Boolean(selectedCanvasText.bold)}
+              title="In đậm"
+              className={`min-h-[28px] min-w-[28px] rounded-md px-1.5 text-xs font-bold cursor-pointer ${
+                selectedCanvasText.bold
+                  ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/70 dark:text-sky-300'
+                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              B
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, {
+                  italic: !selectedCanvasText.italic,
+                })
+              }
+              aria-pressed={Boolean(selectedCanvasText.italic)}
+              title="In nghiêng"
+              className={`min-h-[28px] min-w-[28px] rounded-md px-1.5 font-serif text-xs italic cursor-pointer ${
+                selectedCanvasText.italic
+                  ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/70 dark:text-sky-300'
+                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              I
+            </button>
+            <div className="flex items-center gap-0.5 rounded-md border border-slate-200 px-0.5 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() =>
+                  useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, {
+                    fontSize: Math.max(8, selectedCanvasText.fontSize - 2),
+                  })
+                }
+                className="min-h-[26px] rounded px-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Giảm cỡ chữ"
+              >
+                A−
+              </button>
+              <input
+                type="number"
+                min={8}
+                max={96}
+                value={selectedCanvasText.fontSize}
+                onChange={(e) =>
+                  useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, {
+                    fontSize: Math.min(96, Math.max(8, Number(e.target.value) || 16)),
+                  })
+                }
+                aria-label="Cỡ chữ"
+                className="w-10 bg-transparent text-center font-mono text-[11px] tabular-nums text-slate-800 outline-none dark:text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, {
+                    fontSize: Math.min(96, selectedCanvasText.fontSize + 2),
+                  })
+                }
+                className="min-h-[26px] rounded px-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Tăng cỡ chữ"
+              >
+                A+
+              </button>
+            </div>
+            {/* Màu chữ */}
+            <label className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400" title="Màu chữ">
+              <span>Chữ</span>
+              <input
+                type="color"
+                value={selectedCanvasText.color}
+                onChange={(e) =>
+                  useCircuitStore
+                    .getState()
+                    .updateCanvasText(selectedCanvasText.id, { color: e.target.value })
+                }
+                className="h-6 w-6 cursor-pointer rounded border border-slate-300 bg-transparent p-0 dark:border-slate-600"
+                aria-label="Màu chữ"
+              />
+            </label>
+            {/* Màu nền + bật/tắt trong suốt */}
+            <div className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+              <button
+                type="button"
+                onClick={() =>
+                  useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, {
+                    bgColor:
+                      selectedCanvasText.bgColor && selectedCanvasText.bgColor !== 'transparent'
+                        ? 'transparent'
+                        : '#fef3c7',
+                  })
+                }
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-medium cursor-pointer ${
+                  selectedCanvasText.bgColor && selectedCanvasText.bgColor !== 'transparent'
+                    ? 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                    : 'border-slate-200 text-slate-500 dark:border-slate-700'
+                }`}
+                title="Bật/tắt màu nền khung text"
+              >
+                Nền
+              </button>
+              {selectedCanvasText.bgColor && selectedCanvasText.bgColor !== 'transparent' && (
+                <input
+                  type="color"
+                  value={selectedCanvasText.bgColor}
+                  onChange={(e) =>
+                    useCircuitStore
+                      .getState()
+                      .updateCanvasText(selectedCanvasText.id, { bgColor: e.target.value })
+                  }
+                  className="h-6 w-6 cursor-pointer rounded border border-slate-300 bg-transparent p-0 dark:border-slate-600"
+                  aria-label="Màu nền chữ"
+                />
+              )}
+            </div>
+            {/* Màu viền + bật/tắt trong suốt */}
+            <div className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+              <button
+                type="button"
+                onClick={() =>
+                  useCircuitStore.getState().updateCanvasText(selectedCanvasText.id, {
+                    borderColor:
+                      selectedCanvasText.borderColor && selectedCanvasText.borderColor !== 'transparent'
+                        ? 'transparent'
+                        : '#0284c7',
+                  })
+                }
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-medium cursor-pointer ${
+                  selectedCanvasText.borderColor && selectedCanvasText.borderColor !== 'transparent'
+                    ? 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                    : 'border-slate-200 text-slate-500 dark:border-slate-700'
+                }`}
+                title="Bật/tắt viền khung text"
+              >
+                Viền
+              </button>
+              {selectedCanvasText.borderColor && selectedCanvasText.borderColor !== 'transparent' && (
+                <input
+                  type="color"
+                  value={selectedCanvasText.borderColor}
+                  onChange={(e) =>
+                    useCircuitStore
+                      .getState()
+                      .updateCanvasText(selectedCanvasText.id, { borderColor: e.target.value })
+                  }
+                  className="h-6 w-6 cursor-pointer rounded border border-slate-300 bg-transparent p-0 dark:border-slate-600"
+                  aria-label="Màu viền chữ"
+                />
+              )}
+            </div>
+            {/* Góc xoay + nút đưa về 0° */}
+            <button
+              type="button"
+              onClick={() =>
+                useCircuitStore
+                  .getState()
+                  .updateCanvasText(selectedCanvasText.id, { rotation: 0 })
+              }
+              title="Nhấn để đặt góc xoay về 0°"
+              className="rounded-md border border-slate-200 px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              {Math.round(selectedCanvasText.rotation ?? 0)}°
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setTextClipboard({
+                  text: selectedCanvasText.text,
+                  fontSize: selectedCanvasText.fontSize,
+                  color: selectedCanvasText.color,
+                  fontFamily: selectedCanvasText.fontFamily,
+                  bold: selectedCanvasText.bold,
+                  italic: selectedCanvasText.italic,
+                  rotation: selectedCanvasText.rotation,
+                  bgColor: selectedCanvasText.bgColor,
+                  borderColor: selectedCanvasText.borderColor,
+                })
+              }
+              className="min-h-[28px] rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              Sao chép
+            </button>
+            {textClipboard && (
+              <button
+                type="button"
+                onClick={() =>
+                  addCanvasText({
+                    x: selectedCanvasText.x + 24,
+                    y: selectedCanvasText.y + 24,
+                    text: textClipboard.text,
+                    fontSize: textClipboard.fontSize,
+                    color: textClipboard.color,
+                    fontFamily: textClipboard.fontFamily,
+                    bold: textClipboard.bold,
+                    italic: textClipboard.italic,
+                    rotation: textClipboard.rotation,
+                    bgColor: textClipboard.bgColor,
+                    borderColor: textClipboard.borderColor,
+                  })
+                }
+                className="min-h-[28px] rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Dán
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                useCircuitStore.getState().deleteCanvasText(selectedCanvasText.id);
+                setSelectedCanvasTextId(null);
+              }}
+              className="min-h-[28px] rounded-md px-2 py-0.5 text-[11px] font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950 cursor-pointer"
+            >
+              Xóa
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedCanvasTextId(null)}
+              className="min-h-[28px] rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+              aria-label="Đóng thanh chỉnh chữ"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Bottom-right subtle live summary */}
-      {isSimulating && simulationResult && (
-        <div className="pointer-events-none absolute bottom-3 right-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-1.5 font-mono text-xs tabular-nums text-slate-700 shadow-sm dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-200">
-          {simulationResult.totalCurrent > 1e-5 && (
-            <span>DC: {formatCurrent(simulationResult.totalCurrent)}</span>
-          )}
-          {simulationResult.totalAcCurrent > 0.005 && (
-            <>
-              {simulationResult.totalCurrent > 1e-5 && (
-                <span className="mx-2 text-slate-300 dark:text-slate-600">·</span>
-              )}
-              <span className="text-orange-600 dark:text-orange-400">
-                AC: {simulationResult.totalAcCurrent.toFixed(2)} A
+      {/* Inline popover chỉnh sửa nhanh nhãn ký hiệu PCB ngay trên canvas */}
+      {editingDesignatorId && (() => {
+        const comp = componentsById.get(editingDesignatorId);
+        if (!comp) return null;
+        const defOff = getDefaultDesignatorOffset(comp.type);
+        const ox = comp.properties.designatorOffsetX ?? defOff.x;
+        const oy = comp.properties.designatorOffsetY ?? defOff.y;
+        const boxW = canvasBoxRef.current?.clientWidth ?? 800;
+        const boxH = canvasBoxRef.current?.clientHeight ?? 600;
+        const popW = Math.min(280, Math.max(220, boxW - 24));
+        const left = Math.max(12, Math.min(boxW - popW - 12, (comp.x + ox - view.x) * view.zoom));
+        const top = Math.max(12, Math.min(boxH - 120, (comp.y + oy - view.y) * view.zoom + 12));
+        return (
+          <div
+            data-testid="designator-editor-popover"
+            className="absolute z-30 flex flex-col gap-2 rounded-lg border border-sky-400 bg-white p-2.5 shadow-lg dark:border-sky-500 dark:bg-slate-900"
+            style={{ left, top, width: popW }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                Ký hiệu PCB ({comp.id})
               </span>
-            </>
+              <button
+                type="button"
+                onClick={() => setEditingDesignatorId(null)}
+                className="rounded p-0.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Đóng"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                autoFocus
+                type="text"
+                value={comp.properties.designator ?? ''}
+                onChange={(e) =>
+                  updateComponentProperties(comp.id, { designator: e.target.value }, false)
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === 'Escape') setEditingDesignatorId(null);
+                }}
+                aria-label="Sửa ký hiệu PCB"
+                className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-xs font-bold text-slate-900 outline-none focus:border-sky-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+              />
+              <input
+                type="color"
+                value={comp.properties.designatorColor || '#0369a1'}
+                onChange={(e) =>
+                  updateComponentProperties(comp.id, { designatorColor: e.target.value }, false)
+                }
+                aria-label="Màu nhãn PCB"
+                className="h-7 w-7 cursor-pointer rounded border border-slate-300 bg-transparent p-0 dark:border-slate-600"
+              />
+              <input
+                type="number"
+                min={8}
+                max={20}
+                value={comp.properties.designatorSize ?? 11}
+                onChange={(e) =>
+                  updateComponentProperties(
+                    comp.id,
+                    { designatorSize: Math.min(20, Math.max(8, Number(e.target.value) || 11)) },
+                    false
+                  )
+                }
+                aria-label="Cỡ nhãn PCB"
+                className="w-12 rounded-md border border-slate-300 bg-white px-1 py-1 text-center font-mono text-xs text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  updateComponentProperties(comp.id, {
+                    designatorOffsetX: defOff.x,
+                    designatorOffsetY: defOff.y,
+                  });
+                }}
+                className="rounded-md border border-slate-200 px-2 py-1 font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Đặt lại vị trí
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  updateComponentProperties(comp.id, { designatorVisible: false });
+                  setEditingDesignatorId(null);
+                }}
+                className="rounded-md px-2 py-1 font-medium text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/50 cursor-pointer"
+              >
+                Ẩn nhãn
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Inline popover nhập/sửa chữ ghi chú (kẹp gọn trong khung canvas thực tế) */}
+      {draftText && (() => {
+        const boxW = canvasBoxRef.current?.clientWidth ?? 800;
+        const boxH = canvasBoxRef.current?.clientHeight ?? 600;
+        const popW = Math.min(316, Math.max(220, boxW - 24));
+        const left = Math.max(12, Math.min(boxW - popW - 12, (draftText.x - view.x) * view.zoom));
+        const top = Math.max(12, Math.min(boxH - 64, (draftText.y - view.y) * view.zoom));
+        return (
+          <div
+            className="absolute z-30 flex items-center gap-1.5 rounded-lg border border-sky-400 bg-white p-1.5 shadow-lg dark:border-sky-500 dark:bg-slate-900"
+            style={{ left, top, maxWidth: boxW - 24 }}
+          >
+            <input
+              autoFocus
+              value={draftText.value}
+              placeholder="Nhập nội dung ghi chú..."
+              onChange={(e) =>
+                setDraftText((prev) => (prev ? { ...prev, value: e.target.value } : null))
+              }
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const trimmed = draftText.value.trim();
+                  if (draftText.id) {
+                    if (trimmed) {
+                      useCircuitStore.getState().updateCanvasText(draftText.id, { text: trimmed });
+                    } else {
+                      useCircuitStore.getState().deleteCanvasText(draftText.id);
+                      setSelectedCanvasTextId(null);
+                    }
+                  } else if (trimmed) {
+                    addCanvasText({
+                      x: draftText.x,
+                      y: draftText.y,
+                      text: trimmed,
+                      fontSize: 16,
+                      color: '#0f172a',
+                    });
+                  }
+                  setDraftText(null);
+                } else if (e.key === 'Escape') {
+                  setDraftText(null);
+                }
+              }}
+              className="w-40 sm:w-48 min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const trimmed = draftText.value.trim();
+                if (draftText.id) {
+                  if (trimmed) {
+                    useCircuitStore.getState().updateCanvasText(draftText.id, { text: trimmed });
+                  } else {
+                    useCircuitStore.getState().deleteCanvasText(draftText.id);
+                    setSelectedCanvasTextId(null);
+                  }
+                } else if (trimmed) {
+                  addCanvasText({
+                    x: draftText.x,
+                    y: draftText.y,
+                    text: trimmed,
+                    fontSize: 16,
+                    color: '#0f172a',
+                  });
+                }
+                setDraftText(null);
+              }}
+              className="shrink-0 rounded-md bg-sky-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-sky-700 cursor-pointer"
+            >
+              Lưu
+            </button>
+            <button
+              type="button"
+              onClick={() => setDraftText(null)}
+              className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              Hủy
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* Cảnh báo rà tham số gọn (mặc định thu gọn thành nút nhỏ để không che vùng mạch) */}
+      {!isSimulating && componentAuditWarnings.length > 0 && (
+        <div className="absolute bottom-14 left-2.5 z-10 max-w-[min(340px,calc(100%-20px))] rounded-lg border border-amber-200 bg-white/95 text-[11px] text-amber-800 shadow-sm dark:border-amber-900/60 dark:bg-slate-900/95 dark:text-amber-300">
+          <button
+            type="button"
+            onClick={() => setAuditExpanded((v) => !v)}
+            aria-expanded={auditExpanded}
+            className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 font-semibold cursor-pointer"
+          >
+            <span>Cần rà tham số ({componentAuditWarnings.length})</span>
+            {auditExpanded ? (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+            )}
+          </button>
+          {auditExpanded && (
+            <p className="border-t border-amber-100 px-2.5 py-1.5 dark:border-amber-900/40">
+              {componentAuditWarnings[0]}
+            </p>
           )}
-          {simulationResult.totalCurrent <= 1e-5 && simulationResult.totalAcCurrent <= 0.005 && (
-            <span>I tổng: 0.0 mA</span>
-          )}
-          <span className="mx-2 text-slate-300 dark:text-slate-600">·</span>
-          <span>{simulationResult.nodeCount} nút</span>
         </div>
       )}
+
+      {/* Thanh đáy: Zoom trái + Tổng dòng phải trên cùng hàng, không chồng lấn trên điện thoại */}
+      <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex items-center justify-between gap-2">
+        <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white/95 p-0.5 sm:p-1 shadow-sm dark:border-slate-800 dark:bg-slate-900/95">
+          <button
+            type="button"
+            onClick={() => setView((v) => ({ ...v, zoom: Math.max(MIN_ZOOM, v.zoom * 0.85) }))}
+            className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+            aria-label="Thu nhỏ"
+            title="Thu nhỏ"
+          >
+            <Minus className="h-4 w-4" />
+          </button>
+          <span className="min-w-[40px] sm:min-w-[44px] text-center font-mono text-[11px] sm:text-xs font-medium tabular-nums text-slate-600 dark:text-slate-300">
+            {zoomPercent}%
+          </span>
+          <button
+            type="button"
+            onClick={() => setView((v) => ({ ...v, zoom: Math.min(MAX_ZOOM, v.zoom * 1.18) }))}
+            className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+            aria-label="Phóng to"
+            title="Phóng to"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+          <div className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700" />
+          <button
+            type="button"
+            onClick={fitToView}
+            className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+            aria-label="Vừa khung hình"
+            title="Vừa khung hình"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+          <div className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700" />
+          <button
+            type="button"
+            onClick={() => setMarqueeMode((v) => !v)}
+            aria-pressed={marqueeMode}
+            data-testid="marquee-mode-btn"
+            className={`min-h-[34px] inline-flex items-center gap-1 rounded-md px-2 text-[11px] font-medium cursor-pointer transition-colors ${
+              marqueeMode
+                ? 'bg-sky-100 text-sky-700 dark:bg-sky-900/60 dark:text-sky-300'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+            }`}
+            aria-label="Chế độ quét chọn nhiều linh kiện"
+            title="Quét kéo chọn nhiều linh kiện (hoặc giữ Shift + kéo)"
+          >
+            <BoxSelect className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Quét chọn</span>
+          </button>
+        </div>
+
+        {/* Thanh tác vụ nổi khi chọn nhiều linh kiện hoặc đang chọn một nhóm */}
+        {(() => {
+          const singleComp =
+            selectedComponentIds.length === 1
+              ? componentsById.get(selectedComponentIds[0])
+              : selection?.kind === 'component'
+                ? componentsById.get(selection.id)
+                : undefined;
+          const activeGroupId = selectedComponentIds.length <= 1 ? singleComp?.groupId : undefined;
+          if (selectedComponentIds.length < 2 && !activeGroupId) return null;
+          return (
+            <div
+              data-testid="multi-select-toolbar"
+              className="pointer-events-auto flex items-center gap-1 rounded-lg border border-indigo-200 bg-white/95 px-2 py-1 shadow-md dark:border-indigo-800 dark:bg-slate-900/95"
+            >
+              {selectedComponentIds.length >= 2 && (
+                <>
+                  <span className="px-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
+                    {selectedComponentIds.length} LK
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => groupSelectedComponents()}
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md bg-indigo-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-indigo-700 cursor-pointer whitespace-nowrap"
+                  >
+                    <Group className="h-3 w-3" />
+                    <span>Gom nhóm</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearMultiSelection}
+                    className="inline-flex min-h-[28px] items-center rounded-md px-1.5 py-1 text-[11px] text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+                    aria-label="Bỏ chọn nhiều"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+              {activeGroupId && (
+                <>
+                  <span className="px-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 truncate max-w-[120px]">
+                    {singleComp?.groupName || 'Nhóm'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => saveGroupTemplate(activeGroupId, singleComp?.groupName)}
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer whitespace-nowrap"
+                    title="Lưu nhóm này vào thư viện cục bộ"
+                  >
+                    <BookmarkPlus className="h-3 w-3" />
+                    <span className="hidden sm:inline">Lưu</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => ungroupComponents(activeGroupId)}
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300 cursor-pointer whitespace-nowrap"
+                  >
+                    <Unlink className="h-3 w-3" />
+                    <span>Rã nhóm</span>
+                  </button>
+                </>
+              )}
+            </div>
+          );
+        })()}
+
+        {isSimulating && simulationResult && (
+          <div className="truncate rounded-lg border border-slate-200 bg-white/95 px-2.5 sm:px-3 py-1.5 font-mono text-[11px] sm:text-xs tabular-nums text-slate-700 shadow-sm dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-200">
+            {simulationResult.totalCurrent > 1e-5 && (
+              <span>DC: {formatCurrent(simulationResult.totalCurrent)}</span>
+            )}
+            {simulationResult.totalAcCurrent > 0.005 && (
+              <>
+                {simulationResult.totalCurrent > 1e-5 && (
+                  <span className="mx-1.5 sm:mx-2 text-slate-300 dark:text-slate-600">·</span>
+                )}
+                <span className="text-orange-600 dark:text-orange-400">
+                  AC: {simulationResult.totalAcCurrent.toFixed(2)} A
+                </span>
+              </>
+            )}
+            {simulationResult.totalCurrent <= 1e-5 && simulationResult.totalAcCurrent <= 0.005 && (
+              <span>0.0 mA</span>
+            )}
+            <span className="hidden sm:inline mx-2 text-slate-300 dark:text-slate-600">·</span>
+            <span className="hidden sm:inline">{simulationResult.nodeCount} nút</span>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

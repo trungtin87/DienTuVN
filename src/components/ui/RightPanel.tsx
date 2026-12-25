@@ -10,9 +10,11 @@ import {
   Info,
   Layers,
   Maximize2,
+  PanelRightClose,
   RefreshCw,
   RotateCw,
   Save,
+  Search,
   ShieldAlert,
   Trash2,
   Unlink,
@@ -20,6 +22,7 @@ import {
   Volume2,
   VolumeX,
   Waypoints,
+  X,
 } from 'lucide-react';
 import {
   COMPONENT_DEFS,
@@ -58,9 +61,25 @@ import type {
 } from '../../engine/types';
 import { useCircuitStore } from '../../store/useCircuitStore';
 import { exportGroupToFile } from '../../utils/storage';
+import { getDefaultDesignatorOffset } from '../../utils/designator';
 import { getWirePolylinePoints } from '../../utils/wireGeometry';
 import { ExtraMiniPartIcon } from '../parts/ExtraPartSymbol';
+import { ColorPickerControl } from './ColorPickerControl';
 import { SignalScope } from './SignalScope';
+
+const COMPONENT_COLOR_PRESETS = [
+  { name: 'Xanh dương', value: '#0284c7' },
+  { name: 'Xanh lá', value: '#059669' },
+  { name: 'Vàng cam', value: '#d97706' },
+  { name: 'Đỏ', value: '#dc2626' },
+];
+
+const DESIGNATOR_COLOR_PRESETS = [
+  { name: 'Xanh PCB', value: '#0369a1' },
+  { name: 'Đen xám', value: '#1e293b' },
+  { name: 'Trắng', value: '#f8fafc' },
+  { name: 'Vàng silk', value: '#d97706' },
+];
 
 const STATUS_LABELS: Record<string, { text: string; className: string }> = {
   on: { text: 'Đang sáng / Dẫn', className: 'text-emerald-700 dark:text-emerald-400' },
@@ -414,7 +433,25 @@ const MiniPartIcon: React.FC<{ type: ComponentType }> = ({ type }) => {
   }
 };
 
-export const RightPanel: React.FC = () => {
+interface RightPanelProps {
+  desktopOpen: boolean;
+  desktopWidth: number;
+  onDesktopWidthChange: (width: number, persistNow?: boolean) => void;
+  onToggleDesktop: () => void;
+  mobileOpen: boolean;
+  onMobileOpenChange: (open: boolean) => void;
+  onOpenFinder: () => void;
+}
+
+export const RightPanel: React.FC<RightPanelProps> = ({
+  desktopOpen,
+  desktopWidth,
+  onDesktopWidthChange,
+  onToggleDesktop,
+  mobileOpen,
+  onMobileOpenChange,
+  onOpenFinder,
+}) => {
   const {
     components,
     wires,
@@ -422,6 +459,7 @@ export const RightPanel: React.FC = () => {
     selectionSource,
     selectedComponentIds,
     savedGroups,
+    projectName,
     activeWireColor,
     isSimulating,
     simulationResult,
@@ -434,10 +472,12 @@ export const RightPanel: React.FC = () => {
     groupSelectedComponents,
     ungroupComponents,
     saveGroupTemplate,
+    saveProjectToLibrary,
     insertGroupTemplate,
     deleteGroupTemplate,
     importGroupTemplate,
     updateComponentProperties,
+    toggleSwitch,
     deleteSelected,
     updateWireColor,
     updateWireGauge,
@@ -459,18 +499,57 @@ export const RightPanel: React.FC = () => {
   } = useCircuitStore();
 
   const [tab, setTab] = useState<'palette' | 'inspector'>('palette');
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [wikiOpen, setWikiOpen] = useState(true);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
-    const init: Record<string, boolean> = {};
-    for (const g of PALETTE_GROUPS) {
-      if (g.id.startsWith('csv_')) init[g.id] = true;
-    }
-    return init;
-  });
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [paletteQuery, setPaletteQuery] = useState('');
   const [newGroupName, setNewGroupName] = useState('');
+  const [desktopResizing, setDesktopResizing] = useState(false);
+  const [mobileSheetVh, setMobileSheetVh] = useState(54);
   const groupFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const startDesktopResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = desktopWidth;
+    setDesktopResizing(true);
+    let latestW = startW;
+
+    const onMove = (ev: PointerEvent) => {
+      latestW = Math.min(520, Math.max(240, Math.round(startW + (startX - ev.clientX))));
+      onDesktopWidthChange(latestW, false);
+    };
+    const onUp = () => {
+      setDesktopResizing(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      onDesktopWidthChange(latestW, true);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const startMobileSheetResize = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const startY = e.clientY;
+    const startVh = mobileSheetVh;
+    let moved = false;
+
+    const onMove = (ev: PointerEvent) => {
+      const dy = startY - ev.clientY;
+      if (Math.abs(dy) > 4) moved = true;
+      const nextVh = Math.min(
+        82,
+        Math.max(28, Math.round(startVh + (dy / window.innerHeight) * 100))
+      );
+      setMobileSheetVh(nextVh);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (!moved) onMobileOpenChange(false);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   useEffect(() => {
     if (selection && selectionSource === 'canvas') setTab('inspector');
@@ -512,24 +591,35 @@ export const RightPanel: React.FC = () => {
     const shownDefs = filteredDefs.slice(0, 60);
     return (
     <div className="space-y-3">
-      <div className="relative">
-        <input
-          type="text"
-          value={paletteQuery}
-          onChange={(e) => setPaletteQuery(e.target.value)}
-          placeholder="Lọc nhanh linh kiện (esp32, oled, mq-135...)"
-          aria-label="Lọc linh kiện trong bảng"
-          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-        />
-        {trimmed && (
-          <button
-            type="button"
-            onClick={() => setPaletteQuery('')}
-            className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-          >
-            Xóa
-          </button>
-        )}
+      <div className="flex items-center gap-1.5">
+        <div className="relative flex-1 min-w-0">
+          <input
+            type="text"
+            value={paletteQuery}
+            onChange={(e) => setPaletteQuery(e.target.value)}
+            placeholder="Lọc nhanh linh kiện (esp32, oled, relay...)"
+            aria-label="Lọc linh kiện trong bảng"
+            className="w-full min-h-[36px] rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 pr-10 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          />
+          {trimmed && (
+            <button
+              type="button"
+              onClick={() => setPaletteQuery('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+            >
+              Xóa
+            </button>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onOpenFinder}
+          className="inline-flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 cursor-pointer"
+          title="Tìm nhanh (Shift+Space)"
+          aria-label="Mở hộp tìm nhanh linh kiện"
+        >
+          <Search className="h-4 w-4" />
+        </button>
       </div>
 
       {trimmed ? (
@@ -632,22 +722,34 @@ export const RightPanel: React.FC = () => {
       </>
       )}
 
-      {/* Thư viện nhóm linh kiện đã lưu */}
+      {/* Thư viện nhóm & dự án đã lưu cục bộ */}
       <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
           <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
             <Layers className="h-3.5 w-3.5 text-indigo-500" />
-            Nhóm đã lưu ({savedGroups.length})
+            Thư viện cục bộ ({savedGroups.length})
           </span>
-          <button
-            type="button"
-            onClick={() => groupFileInputRef.current?.click()}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[10.5px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
-            title="Nhập nhóm linh kiện từ tệp JSON"
-          >
-            <Upload className="h-3 w-3" />
-            <span>Nhập JSON</span>
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => saveProjectToLibrary(projectName)}
+              disabled={components.length === 0}
+              className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10.5px] font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer"
+              title="Lưu toàn bộ mạch hiện tại vào thư viện cục bộ để kéo lại như một nhóm"
+            >
+              <Save className="h-3 w-3" />
+              <span>Lưu dự án</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => groupFileInputRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[10.5px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+              title="Nhập nhóm linh kiện từ tệp JSON"
+            >
+              <Upload className="h-3 w-3" />
+              <span>Nhập</span>
+            </button>
+          </div>
           <input
             ref={groupFileInputRef}
             type="file"
@@ -658,26 +760,31 @@ export const RightPanel: React.FC = () => {
         </div>
         {savedGroups.length === 0 ? (
           <p className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-            Giữ Shift + nhấn chọn nhiều linh kiện rồi bấm Gom nhóm để lưu cụm dùng lại.
+            Quét chọn nhiều linh kiện để gom nhóm, hoặc bấm Lưu dự án để kéo thả toàn bộ mạch lại như một nhóm.
           </p>
         ) : (
           <div className="space-y-1.5">
             {savedGroups.map((grp) => (
               <div
                 key={grp.id}
-                className="flex items-center justify-between gap-1.5 rounded-lg border border-indigo-200/70 bg-indigo-50/40 px-2.5 py-1.5 dark:border-indigo-900/60 dark:bg-indigo-950/30"
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('application/machky-group', grp.id);
+                  e.dataTransfer.effectAllowed = 'copy';
+                }}
+                className="flex items-center justify-between gap-1.5 rounded-lg border border-indigo-200/70 bg-indigo-50/40 px-2.5 py-1.5 cursor-grab active:cursor-grabbing dark:border-indigo-900/60 dark:bg-indigo-950/30"
+                title="Kéo vào vùng vẽ hoặc nhấp để chèn như một nhóm (có thể rã nhóm)"
               >
                 <button
                   type="button"
-                  onClick={() => insertGroupTemplate(grp.id, 460, 280)}
+                  onClick={() => insertGroupTemplate(grp.id, 420, 260)}
                   className="min-w-0 flex-1 text-left cursor-pointer"
-                  title="Chèn nhóm này vào vùng vẽ"
                 >
                   <p className="truncate text-xs font-semibold text-indigo-900 dark:text-indigo-200">
                     {grp.name}
                   </p>
                   <p className="font-mono text-[10px] text-indigo-600/80 dark:text-indigo-400">
-                    {grp.components.length} LK · {grp.wires.length} dây
+                    {grp.components.length} LK · {grp.wires.length} dây · Kéo để chèn
                   </p>
                 </button>
                 <button
@@ -706,38 +813,13 @@ export const RightPanel: React.FC = () => {
 
       {/* Default wire color */}
       <div className="border-t border-slate-200 pt-3.5 dark:border-slate-800">
-        <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-          Màu dây mặc định
-        </p>
-        <div className="mt-2 flex items-center gap-2">
-          {WIRE_COLORS.map((c) => {
-            const active = activeWireColor === c.value;
-            return (
-              <button
-                key={c.value}
-                type="button"
-                onClick={() => setActiveWireColor(c.value)}
-                className={`h-6 w-6 rounded-full border-2 transition-transform cursor-pointer ${
-                  active
-                    ? 'scale-110 border-sky-500 ring-2 ring-sky-500/30'
-                    : 'border-white dark:border-slate-800'
-                }`}
-                style={{ backgroundColor: c.value }}
-                aria-label={`Chọn màu dây ${c.name}`}
-                title={c.name}
-              />
-            );
-          })}
-          <label className="h-6 w-6 overflow-hidden rounded-full border-2 border-slate-300 dark:border-slate-600" title="Màu tùy chỉnh">
-            <input
-              type="color"
-              value={activeWireColor}
-              onChange={(e) => setActiveWireColor(e.target.value)}
-              className="h-8 w-8 cursor-pointer border-0 bg-transparent p-0"
-              aria-label="Chọn màu dây tùy chỉnh"
-            />
-          </label>
-        </div>
+        <ColorPickerControl
+          label="Màu dây mặc định"
+          value={activeWireColor}
+          presets={WIRE_COLORS}
+          onChange={setActiveWireColor}
+          ariaLabel="Chọn màu dây mặc định tùy chỉnh"
+        />
       </div>
 
       {/* Quick canvas toggle */}
@@ -765,7 +847,7 @@ export const RightPanel: React.FC = () => {
               type="button"
               onClick={() => {
                 loadProject(preset.project);
-                setMobileOpen(false);
+                onMobileOpenChange(false);
                 showToast(`Đã tải mẫu "${preset.name}".`, 'success');
               }}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-left text-xs hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
@@ -836,32 +918,13 @@ export const RightPanel: React.FC = () => {
           )}
 
           <div>
-            <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Màu dây</p>
-            <div className="mt-2 flex items-center gap-2">
-              {WIRE_COLORS.map((c) => (
-                <button
-                  key={c.value}
-                  type="button"
-                  onClick={() => updateWireColor(selectedWire.id, c.value)}
-                  className={`h-6 w-6 rounded-full border-2 cursor-pointer ${
-                    selectedWire.color === c.value
-                      ? 'scale-110 border-sky-500 ring-2 ring-sky-500/30'
-                      : 'border-white dark:border-slate-800'
-                  }`}
-                  style={{ backgroundColor: c.value }}
-                  aria-label={`Đổi màu dây sang ${c.name}`}
-                />
-              ))}
-              <label className="h-6 w-6 overflow-hidden rounded-full border-2 border-slate-300 dark:border-slate-600" title="Màu tùy chỉnh">
-                <input
-                  type="color"
-                  value={selectedWire.color}
-                  onChange={(e) => updateWireColor(selectedWire.id, e.target.value)}
-                  className="h-8 w-8 cursor-pointer border-0 bg-transparent p-0"
-                  aria-label="Chọn màu dây tùy chỉnh"
-                />
-              </label>
-            </div>
+            <ColorPickerControl
+              label="Màu dây"
+              value={selectedWire.color}
+              presets={WIRE_COLORS}
+              onChange={(hex) => updateWireColor(selectedWire.id, hex)}
+              ariaLabel="Chọn màu dây tùy chỉnh"
+            />
           </div>
 
           <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
@@ -1132,6 +1195,119 @@ export const RightPanel: React.FC = () => {
             className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           />
         </div>
+
+        {/* PCB Reference Designator controls */}
+        {selectedComp.type !== 'wire_junction' && (
+          <div className="rounded-lg border border-slate-200/80 bg-slate-50/60 p-2.5 dark:border-slate-800 dark:bg-slate-800/30 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Ký hiệu PCB
+              </span>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={props.designatorVisible !== false}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, {
+                      designatorVisible: e.target.checked,
+                    })
+                  }
+                  className="h-3.5 w-3.5 rounded accent-sky-600"
+                />
+                <span>Hiện</span>
+              </label>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={props.designator ?? ''}
+                onChange={(e) =>
+                  updateComponentProperties(selectedComp.id, { designator: e.target.value }, false)
+                }
+                placeholder="VD: R1, U1, D2..."
+                aria-label="Ký hiệu PCB linh kiện"
+                className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs font-semibold text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const off = getDefaultDesignatorOffset(selectedComp.type);
+                  updateComponentProperties(selectedComp.id, {
+                    designatorOffsetX: off.x,
+                    designatorOffsetY: off.y,
+                  });
+                }}
+                className="shrink-0 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10.5px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
+                title="Đưa nhãn về vị trí mặc định cạnh linh kiện"
+              >
+                Đặt lại vị trí
+              </button>
+            </div>
+            <ColorPickerControl
+              value={props.designatorColor ?? '#0369a1'}
+              presets={DESIGNATOR_COLOR_PRESETS}
+              onChange={(hex) =>
+                updateComponentProperties(selectedComp.id, { designatorColor: hex }, false)
+              }
+              ariaLabel="Màu nhãn ký hiệu PCB"
+            />
+            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+              <span>Cỡ chữ nhãn</span>
+              <input
+                type="range"
+                min={8}
+                max={20}
+                step={1}
+                value={props.designatorSize ?? 11}
+                onChange={(e) =>
+                  updateComponentProperties(
+                    selectedComp.id,
+                    { designatorSize: Number(e.target.value) },
+                    false
+                  )
+                }
+                className="w-28 accent-sky-600"
+                aria-label="Cỡ chữ nhãn ký hiệu PCB"
+              />
+              <span className="font-mono w-7 text-right tabular-nums">
+                {props.designatorSize ?? 11}px
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Custom component body/accent color picker */}
+        {selectedComp.type !== 'breadboard' &&
+          selectedComp.type !== 'breadboard_large' &&
+          selectedComp.type !== 'wire_junction' &&
+          selectedComp.type !== 'led' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Màu vỏ / điểm nhấn
+                </span>
+                {props.customColor && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateComponentProperties(selectedComp.id, { customColor: undefined })
+                    }
+                    className="text-[10.5px] font-medium text-sky-600 hover:underline dark:text-sky-400 cursor-pointer"
+                  >
+                    Màu gốc
+                  </button>
+                )}
+              </div>
+              <ColorPickerControl
+                value={props.customColor ?? '#0284c7'}
+                presets={COMPONENT_COLOR_PRESETS}
+                onChange={(hex) =>
+                  updateComponentProperties(selectedComp.id, { customColor: hex }, false)
+                }
+                ariaLabel="Chọn màu tùy chỉnh linh kiện"
+              />
+            </div>
+          )}
 
         {(selectedComp.type === 'battery_9v' || selectedComp.type === 'battery_aa') && (
           <div className="space-y-2">
@@ -1425,57 +1601,427 @@ export const RightPanel: React.FC = () => {
           </div>
         )}
 
-        {selectedComp.type === 'led_matrix_custom' && (
-          <div className="space-y-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
-            <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">Cấu hình ma trận LED</p>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="text-[11px] text-slate-600 dark:text-slate-300">
-                Số cột
-                <input
-                  type="number"
-                  min={2}
-                  max={32}
-                  value={props.matrixCols ?? 8}
-                  onChange={(e) => {
-                    const cols = Math.min(32, Math.max(2, Number(e.target.value) || 2));
-                    updateComponentProperties(selectedComp.id, { matrixCols: cols }, false);
-                  }}
-                  className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+        {selectedComp.type === 'led_matrix_custom' && (() => {
+          const cols = Math.min(32, Math.max(2, props.matrixCols ?? 8));
+          const rows = Math.min(32, Math.max(2, props.matrixRows ?? 8));
+          const rawLines = (props.matrixPattern ?? '').split('\n');
+          const gridRows = Array.from({ length: rows }, (_, y) =>
+            Array.from({ length: cols }, (_, x) => rawLines[y]?.[x] === '1')
+          );
+          const serialize = (g: boolean[][]) => g.map((r) => r.map((v) => (v ? '1' : '0')).join('')).join('\n');
+          const canDrawGrid = cols <= 16 && rows <= 16;
+          return (
+            <div className="space-y-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">Cấu hình ma trận LED</p>
+                <span className="font-mono text-[10px] text-slate-500">{cols}×{rows}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Số cột
+                  <input
+                    type="number"
+                    min={2}
+                    max={32}
+                    value={cols}
+                    onChange={(e) => {
+                      const nextCols = Math.min(32, Math.max(2, Number(e.target.value) || 2));
+                      const resized = Array.from({ length: rows }, (_, y) =>
+                        Array.from({ length: nextCols }, (_, x) => rawLines[y]?.[x] === '1')
+                      );
+                      updateComponentProperties(selectedComp.id, { matrixCols: nextCols, matrixPattern: serialize(resized) }, false);
+                    }}
+                    className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </label>
+                <label className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Số hàng
+                  <input
+                    type="number"
+                    min={2}
+                    max={32}
+                    value={rows}
+                    onChange={(e) => {
+                      const nextRows = Math.min(32, Math.max(2, Number(e.target.value) || 2));
+                      const resized = Array.from({ length: nextRows }, (_, y) =>
+                        Array.from({ length: cols }, (_, x) => rawLines[y]?.[x] === '1')
+                      );
+                      updateComponentProperties(selectedComp.id, { matrixRows: nextRows, matrixPattern: serialize(resized) }, false);
+                    }}
+                    className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </label>
+              </div>
+              {canDrawGrid && (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap gap-1">
+                    <button
+                      type="button"
+                      onClick={() => updateComponentProperties(selectedComp.id, { matrixPattern: serialize(gridRows.map((r) => r.map(() => true))) }, false)}
+                      className="rounded border border-slate-300 px-2 py-0.5 text-[10px] font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                    >
+                      Bật hết
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateComponentProperties(selectedComp.id, { matrixPattern: serialize(gridRows.map((r) => r.map(() => false))) }, false)}
+                      className="rounded border border-slate-300 px-2 py-0.5 text-[10px] font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                    >
+                      Tắt hết
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateComponentProperties(selectedComp.id, { matrixPattern: serialize(gridRows.map((r) => r.map((v) => !v))) }, false)}
+                      className="rounded border border-slate-300 px-2 py-0.5 text-[10px] font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                    >
+                      Đảo bit
+                    </button>
+                  </div>
+                  <div
+                    className="grid gap-0.5 rounded-md bg-slate-900 p-2"
+                    style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+                  >
+                    {gridRows.map((row, y) =>
+                      row.map((on, x) => (
+                        <button
+                          key={`${x}-${y}`}
+                          type="button"
+                          aria-label={`Ô ${y + 1},${x + 1}`}
+                          onClick={() => {
+                            const next = gridRows.map((r, ry) =>
+                              ry === y ? r.map((v, rx) => (rx === x ? !v : v)) : r
+                            );
+                            updateComponentProperties(selectedComp.id, { matrixPattern: serialize(next) }, false);
+                          }}
+                          className="aspect-square rounded-full transition-transform hover:scale-110"
+                          style={{ backgroundColor: on ? (props.matrixColor ?? '#ef4444') : '#334155' }}
+                        />
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+              <label className="block text-[11px] text-slate-600 dark:text-slate-300">
+                Mã nhị phân (1 sáng, 0 tắt)
+                <textarea
+                  value={props.matrixPattern ?? ''}
+                  onChange={(e) => updateComponentProperties(selectedComp.id, { matrixPattern: e.target.value.replace(/[^01\n]/g, '') }, false)}
+                  rows={Math.min(6, rows)}
+                  className="mt-1 w-full resize-y rounded-md border border-slate-300 px-2 py-1.5 font-mono text-[11px] leading-4 dark:border-slate-700 dark:bg-slate-900"
                 />
               </label>
-              <label className="text-[11px] text-slate-600 dark:text-slate-300">
-                Số hàng
+              <label className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                Màu LED
                 <input
-                  type="number"
-                  min={2}
-                  max={32}
-                  value={props.matrixRows ?? 8}
-                  onChange={(e) => {
-                    const rows = Math.min(32, Math.max(2, Number(e.target.value) || 2));
-                    updateComponentProperties(selectedComp.id, { matrixRows: rows }, false);
-                  }}
-                  className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  type="color"
+                  value={props.matrixColor ?? '#ef4444'}
+                  onChange={(e) => updateComponentProperties(selectedComp.id, { matrixColor: e.target.value }, false)}
+                  className="h-8 w-12 cursor-pointer rounded border-0 bg-transparent p-0"
                 />
               </label>
             </div>
+          );
+        })()}
+
+        {selectedComp.type === 'slideswitch' && (
+          <div className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">Vị trí công tắc trượt (SPDT)</p>
+            <div className="grid grid-cols-2 gap-1.5">
+              {([0, 1] as const).map((pos) => (
+                <button
+                  key={pos}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { switchPos: pos }, false)}
+                  className={`rounded-md border px-2 py-1.5 text-xs font-semibold ${
+                    (props.switchPos ?? 0) === pos
+                      ? 'border-sky-600 bg-sky-600 text-white'
+                      : 'border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {pos === 0 ? 'COM → T1' : 'COM → T2'}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {selectedComp.type === 'dip_switch_4' && (
+          <div className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">Công tắc DIP 4 kênh</p>
+            <div className="grid grid-cols-4 gap-1.5">
+              {[0, 1, 2, 3].map((idx) => {
+                const states = props.dipStates ?? [false, false, false, false];
+                const on = Boolean(states[idx]);
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      const next = [0, 1, 2, 3].map((i) => (i === idx ? !states[i] : Boolean(states[i])));
+                      updateComponentProperties(selectedComp.id, { dipStates: next }, false);
+                    }}
+                    className={`rounded-md border py-2 text-xs font-mono font-bold ${
+                      on
+                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                        : 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                    }`}
+                  >
+                    SW{idx + 1}
+                    <div className="text-[10px] font-normal">{on ? 'ON' : 'OFF'}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {selectedComp.type === 'photodiode' && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-xs">
+              <span className="text-slate-600 dark:text-slate-300">Cường độ sáng chiếu vào</span>
+              <span className="font-mono font-semibold text-amber-600">{props.lightLevel ?? 50}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={props.lightLevel ?? 50}
+              onChange={(e) => updateComponentProperties(selectedComp.id, { lightLevel: Number(e.target.value) }, false)}
+              className="w-full accent-amber-500"
+            />
+          </div>
+        )}
+
+        {selectedComp.type === 'flex_sensor' && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-xs">
+              <span className="text-slate-600 dark:text-slate-300">Góc uốn cong</span>
+              <span className="font-mono font-semibold text-amber-600">{props.bendAngle ?? 0}°</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={180}
+              value={props.bendAngle ?? 0}
+              onChange={(e) => updateComponentProperties(selectedComp.id, { bendAngle: Number(e.target.value) }, false)}
+              className="w-full accent-amber-500"
+            />
+            <p className="font-mono text-[11px] text-slate-500">
+              R ≈ {formatResistance(Math.round(10000 + ((props.bendAngle ?? 0) / 180) * 90000))}
+            </p>
+          </div>
+        )}
+
+        {selectedComp.type === 'force_sensor' && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-xs">
+              <span className="text-slate-600 dark:text-slate-300">Lực nhấn tác dụng</span>
+              <span className="font-mono font-semibold text-orange-600">{(props.forceN ?? 0).toFixed(1)} N</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={10}
+              step={0.5}
+              value={props.forceN ?? 0}
+              onChange={(e) => updateComponentProperties(selectedComp.id, { forceN: Number(e.target.value) }, false)}
+              className="w-full accent-orange-500"
+            />
+          </div>
+        )}
+
+        {selectedComp.type === 'tilt_sensor' && (
+          <button
+            type="button"
+            onClick={() => toggleSwitch(selectedComp.id)}
+            className={`w-full rounded-lg border px-3 py-2 text-xs font-semibold ${
+              props.tilted
+                ? 'border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                : 'border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+            }`}
+          >
+            {props.tilted ? 'Trạng thái: Đang nghiêng (Hở mạch)' : 'Trạng thái: Thẳng đứng (Đóng mạch)'}
+          </button>
+        )}
+
+        {selectedComp.type === 'tmp36' && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-xs">
+              <span className="text-slate-600 dark:text-slate-300">Nhiệt độ môi trường</span>
+              <span className="font-mono font-semibold text-sky-600">{props.temperatureC ?? 25}°C</span>
+            </div>
+            <input
+              type="range"
+              min={-40}
+              max={125}
+              value={props.temperatureC ?? 25}
+              onChange={(e) => updateComponentProperties(selectedComp.id, { temperatureC: Number(e.target.value) }, false)}
+              className="w-full accent-sky-600"
+            />
+            <p className="font-mono text-[11px] text-slate-500">
+              Vout = {(0.5 + 0.01 * (props.temperatureC ?? 25)).toFixed(2)} V (khi cấp nguồn VCC–GND)
+            </p>
+          </div>
+        )}
+
+        {selectedComp.type === 'pir_sensor' && (
+          <button
+            type="button"
+            onClick={() => toggleSwitch(selectedComp.id)}
+            className={`w-full rounded-lg border px-3 py-2 text-xs font-semibold ${
+              props.motionDetected
+                ? 'border-amber-500 bg-amber-500 text-white'
+                : 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+            }`}
+          >
+            {props.motionDetected ? 'Phát hiện chuyển động (SIG = 3.3V)' : 'Không có chuyển động (SIG = 0V)'}
+          </button>
+        )}
+
+        {selectedComp.type === 'soil_moisture_sensor' && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-xs">
+              <span className="text-slate-600 dark:text-slate-300">Độ ẩm đất</span>
+              <span className="font-mono font-semibold text-sky-600">{props.soilMoisture ?? 45}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={props.soilMoisture ?? 45}
+              onChange={(e) => updateComponentProperties(selectedComp.id, { soilMoisture: Number(e.target.value) }, false)}
+              className="w-full accent-sky-600"
+            />
+            <p className="font-mono text-[11px] text-slate-500">
+              SIG ≈ {(4.2 - 3.0 * ((props.soilMoisture ?? 45) / 100)).toFixed(2)} V (khô cao, ướt thấp)
+            </p>
+          </div>
+        )}
+
+        {selectedComp.type === 'solar_cell' && (
+          <div className="space-y-2">
+            <div className="flex justify-between text-xs">
+              <span className="text-slate-600 dark:text-slate-300">Ánh sáng mặt trời</span>
+              <span className="font-mono font-semibold text-amber-600">{props.lightLevel ?? 80}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={props.lightLevel ?? 80}
+              onChange={(e) => updateComponentProperties(selectedComp.id, { lightLevel: Number(e.target.value) }, false)}
+              className="w-full accent-amber-500"
+            />
             <label className="block text-[11px] text-slate-600 dark:text-slate-300">
-              Ma trận điểm (1 sáng, 0 tắt)
-              <textarea
-                value={props.matrixPattern ?? ''}
-                onChange={(e) => updateComponentProperties(selectedComp.id, { matrixPattern: e.target.value.replace(/[^01\n]/g, '') }, false)}
-                rows={6}
-                className="mt-1 w-full resize-y rounded-md border border-slate-300 px-2 py-1.5 font-mono text-xs leading-4 dark:border-slate-700 dark:bg-slate-900"
-              />
-            </label>
-            <label className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
-              Màu LED
+              Điện áp tối đa (V)
               <input
-                type="color"
-                value={props.matrixColor ?? '#ef4444'}
-                onChange={(e) => updateComponentProperties(selectedComp.id, { matrixColor: e.target.value }, false)}
-                className="h-8 w-12 cursor-pointer rounded border-0 bg-transparent p-0"
+                type="number"
+                min={1}
+                max={24}
+                step={0.5}
+                value={props.voltage ?? 6}
+                onChange={(e) => updateComponentProperties(selectedComp.id, { voltage: Math.max(0.5, Number(e.target.value) || 6) }, false)}
+                className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
               />
             </label>
+            <p className="font-mono text-[11px] text-slate-500">
+              Áp phát thực tế: {(((props.voltage ?? 6) * (props.lightLevel ?? 80)) / 100).toFixed(2)} V
+            </p>
+          </div>
+        )}
+
+        {(selectedComp.type === 'battery_1v5' ||
+          selectedComp.type === 'battery_coin_3v' ||
+          selectedComp.type === 'power_supply') && (
+          <label className="block text-xs text-slate-600 dark:text-slate-300">
+            Điện áp DC (V)
+            <input
+              type="number"
+              min={0}
+              max={30}
+              step={0.5}
+              value={props.voltage ?? (selectedComp.type === 'battery_1v5' ? 1.5 : selectedComp.type === 'battery_coin_3v' ? 3 : 12)}
+              onChange={(e) => updateComponentProperties(selectedComp.id, { voltage: Math.max(0, Math.min(30, Number(e.target.value) || 0)) }, false)}
+              className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+        )}
+
+        {(selectedComp.type === 'neopixel' ||
+          selectedComp.type === 'neopixel_ring_12' ||
+          selectedComp.type === 'neopixel_strip_8') && (
+          <label className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+            Màu phát sáng NeoPixel
+            <input
+              type="color"
+              value={props.pixelColor ?? '#38bdf8'}
+              onChange={(e) => updateComponentProperties(selectedComp.id, { pixelColor: e.target.value }, false)}
+              className="h-8 w-12 cursor-pointer rounded border-0 bg-transparent p-0"
+            />
+          </label>
+        )}
+
+        {selectedComp.type === 'light_bulb' && (
+          <label className="block text-xs text-slate-600 dark:text-slate-300">
+            Điện trở dây tóc (Ω)
+            <input
+              type="number"
+              min={1}
+              max={1000}
+              value={props.resistance ?? 48}
+              onChange={(e) => updateComponentProperties(selectedComp.id, { resistance: Math.max(1, Number(e.target.value) || 48) }, false)}
+              className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+        )}
+
+        {selectedComp.type === 'capacitor_nonpol' && (
+          <label className="block text-xs text-slate-600 dark:text-slate-300">
+            Điện dung (µF)
+            <input
+              type="number"
+              min={0.01}
+              max={10000}
+              step={1}
+              value={props.capacitance ?? 10}
+              onChange={(e) => updateComponentProperties(selectedComp.id, { capacitance: Math.max(0.01, Number(e.target.value) || 10) }, false)}
+              className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+        )}
+
+        {selectedComp.type === 'mosfet_p' && (
+          <label className="block text-xs text-slate-600 dark:text-slate-300">
+            Ngưỡng kích |Vgs(th)| (V)
+            <input
+              type="number"
+              min={0.5}
+              max={10}
+              step={0.5}
+              value={props.vgsThreshold ?? 2.5}
+              onChange={(e) => updateComponentProperties(selectedComp.id, { vgsThreshold: Math.max(0.5, Number(e.target.value) || 2.5) }, false)}
+              className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+        )}
+
+        {selectedComp.type === 'arduino_uno' && (
+          <button
+            type="button"
+            onClick={() => setCodeDrawerOpen(true)}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-700 py-2 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer"
+          >
+            <Code2 className="h-3.5 w-3.5" />
+            <span>Mở lập trình khối Blockly</span>
+          </button>
+        )}
+
+        {selectedComp.type === 'oscilloscope' && (
+          <div className="rounded-lg border border-emerald-300/60 bg-slate-950 p-3 font-mono text-xs text-emerald-400">
+            <div className="flex justify-between">
+              <span className="text-emerald-200/80">Điện áp đo (+ / −):</span>
+              <span className="font-bold">{isSimulating ? `${(simComp?.meterValue ?? 0).toFixed(2)} V` : '—'}</span>
+            </div>
           </div>
         )}
 
@@ -1522,7 +2068,7 @@ export const RightPanel: React.FC = () => {
               <div className="mt-2 grid grid-cols-2 gap-1.5">
                 {(Object.keys(LED_COLOR_MAP) as LedColor[]).map((cKey) => {
                   const meta = LED_COLOR_MAP[cKey];
-                  const active = (props.color ?? 'red') === cKey;
+                  const active = !props.customColor && (props.color ?? 'red') === cKey;
                   return (
                     <button
                       key={cKey}
@@ -1530,6 +2076,7 @@ export const RightPanel: React.FC = () => {
                       onClick={() =>
                         updateComponentProperties(selectedComp.id, {
                           color: cKey,
+                          customColor: undefined,
                           forwardVoltage: meta.forwardVoltage,
                         })
                       }
@@ -1544,6 +2091,20 @@ export const RightPanel: React.FC = () => {
                     </button>
                   );
                 })}
+              </div>
+              <div className="mt-2">
+                <ColorPickerControl
+                  label="Hoặc chọn màu bất kỳ (Hex)"
+                  value={props.customColor ?? LED_COLOR_MAP[props.color ?? 'red']?.hex ?? '#ef4444'}
+                  presets={(Object.keys(LED_COLOR_MAP) as LedColor[]).map((k) => ({
+                    name: LED_COLOR_MAP[k].name,
+                    value: LED_COLOR_MAP[k].hex,
+                  }))}
+                  onChange={(hex) =>
+                    updateComponentProperties(selectedComp.id, { customColor: hex }, false)
+                  }
+                  ariaLabel="Chọn màu LED tùy chỉnh"
+                />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -2887,50 +3448,120 @@ export const RightPanel: React.FC = () => {
 
   return (
     <>
-      <aside className="hidden md:flex w-72 lg:w-80 shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex border-b border-slate-200 p-1.5 dark:border-slate-800">
-          <button
-            type="button"
-            onClick={() => setTab('palette')}
-            className={`flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-              tab === 'palette'
-                ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white'
-                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+      {/* Bảng linh kiện & thuộc tính trên desktop (có thể đóng/mở và kéo đổi chiều rộng tự do) */}
+      {desktopOpen && (
+        <aside
+          data-testid="right-panel-desktop"
+          style={{ width: `${desktopWidth}px` }}
+          className="relative hidden md:flex shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+        >
+          {/* Thanh kéo thay đổi chiều rộng panel bên phải */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Kéo để thay đổi chiều rộng bảng Linh kiện & Thuộc tính"
+            title="Kéo trái/phải để thay đổi chiều rộng"
+            onPointerDown={startDesktopResize}
+            className={`absolute left-0 top-0 bottom-0 z-20 flex w-2 -translate-x-1/2 cursor-col-resize touch-none items-center justify-center transition-colors ${
+              desktopResizing ? 'bg-sky-500/25' : 'hover:bg-sky-500/15'
             }`}
           >
-            Linh kiện
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('inspector')}
-            className={`flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-              tab === 'inspector'
-                ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white'
-                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-            }`}
-          >
-            Thuộc tính
-          </button>
-        </div>
-        <div className="studio-scroll flex-1 overflow-y-auto p-3.5">
-          {tab === 'palette' ? renderPalette() : renderInspector()}
-        </div>
-      </aside>
+            <span
+              className={`h-12 w-1 rounded-full transition-colors ${
+                desktopResizing ? 'bg-sky-500' : 'bg-transparent hover:bg-sky-500'
+              }`}
+            />
+          </div>
 
-      {/* Mobile collapsible bottom drawer */}
-      <div className="md:hidden border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 shrink-0">
-        <div className="flex items-center justify-between px-3 py-2">
+          <div className="flex items-center gap-1 border-b border-slate-200 p-1.5 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setTab('palette')}
+              className={`flex-1 min-h-[34px] rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                tab === 'palette'
+                  ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              Linh kiện
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('inspector')}
+              className={`flex-1 min-h-[34px] rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                tab === 'inspector'
+                  ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              Thuộc tính
+            </button>
+            <button
+              type="button"
+              onClick={onToggleDesktop}
+              className="inline-flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+              aria-label="Thu gọn bảng bên phải"
+              title="Thu gọn bảng để mở rộng vùng mạch"
+            >
+              <PanelRightClose className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="studio-scroll flex-1 overflow-y-auto p-3.5">
+            {tab === 'palette' ? renderPalette() : renderInspector()}
+          </div>
+        </aside>
+      )}
+
+      {/* Bảng trượt đáy (bottom sheet) có thể kéo đổi chiều cao và đóng/mở gọn gàng trên điện thoại */}
+      <div className="md:hidden relative z-30 shrink-0 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        {mobileOpen && (
+          <div
+            style={{ maxHeight: `${mobileSheetVh}dvh` }}
+            className="flex flex-col rounded-t-2xl border-b border-slate-100 bg-white dark:border-slate-800 dark:bg-slate-900"
+          >
+            <button
+              type="button"
+              onPointerDown={startMobileSheetResize}
+              aria-label="Kéo lên/xuống đổi chiều cao hoặc chạm để thu gọn bảng"
+              className="flex w-full shrink-0 touch-none items-center justify-center py-2.5 cursor-row-resize"
+            >
+              <span className="h-1 w-12 rounded-full bg-slate-300 dark:bg-slate-600" />
+            </button>
+            <div className="flex items-center justify-between px-3 pb-2 border-b border-slate-100 dark:border-slate-800">
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                {tab === 'palette' ? 'Danh mục linh kiện' : 'Thuộc tính đang chọn'}
+              </span>
+              <button
+                type="button"
+                onClick={() => onMobileOpenChange(false)}
+                className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Đóng bảng"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="studio-scroll flex-1 overflow-y-auto overscroll-contain p-3.5">
+              {tab === 'palette' ? renderPalette() : renderInspector()}
+            </div>
+          </div>
+        )}
+
+        <div className="flex h-12 items-center justify-between gap-2 px-2.5 pb-[env(safe-area-inset-bottom)]">
           <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
             <button
               type="button"
               onClick={() => {
-                setTab('palette');
-                setMobileOpen(true);
+                if (mobileOpen && tab === 'palette') {
+                  onMobileOpenChange(false);
+                } else {
+                  setTab('palette');
+                  onMobileOpenChange(true);
+                }
               }}
-              className={`rounded-md px-3 py-1 text-xs font-semibold ${
-                tab === 'palette'
+              className={`min-h-[36px] rounded-md px-3 text-xs font-semibold cursor-pointer ${
+                tab === 'palette' && mobileOpen
                   ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
-                  : 'text-slate-600 dark:text-slate-400'
+                  : 'text-slate-600 dark:text-slate-300'
               }`}
             >
               Linh kiện
@@ -2938,13 +3569,17 @@ export const RightPanel: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                setTab('inspector');
-                setMobileOpen(true);
+                if (mobileOpen && tab === 'inspector') {
+                  onMobileOpenChange(false);
+                } else {
+                  setTab('inspector');
+                  onMobileOpenChange(true);
+                }
               }}
-              className={`rounded-md px-3 py-1 text-xs font-semibold ${
-                tab === 'inspector'
+              className={`min-h-[36px] rounded-md px-3 text-xs font-semibold cursor-pointer ${
+                tab === 'inspector' && mobileOpen
                   ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
-                  : 'text-slate-600 dark:text-slate-400'
+                  : 'text-slate-600 dark:text-slate-300'
               }`}
             >
               Thuộc tính
@@ -2952,8 +3587,8 @@ export const RightPanel: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => setMobileOpen((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            onClick={() => onMobileOpenChange(!mobileOpen)}
+            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
             aria-expanded={mobileOpen}
             aria-label={mobileOpen ? 'Thu gọn bảng' : 'Mở rộng bảng'}
           >
@@ -2961,11 +3596,6 @@ export const RightPanel: React.FC = () => {
             {mobileOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
           </button>
         </div>
-        {mobileOpen && (
-          <div className="studio-scroll max-h-[45vh] overflow-y-auto border-t border-slate-200 p-4 dark:border-slate-800">
-            {tab === 'palette' ? renderPalette() : renderInspector()}
-          </div>
-        )}
       </div>
     </>
   );

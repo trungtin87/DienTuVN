@@ -1,172 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
-import * as Vi from 'blockly/msg/vi';
-import { Maximize2, Minimize2, RotateCcw, X } from 'lucide-react';
-import { DEFAULT_BLINK_BLOCKLY_STATE } from '../../engine/blocklyRuntime';
+import { Blocks, Cpu, FileCode2, Maximize2, Minimize2, RotateCcw, X } from 'lucide-react';
+import {
+  ARDUINO_TOOLBOX_CONFIG,
+  DEFAULT_BLINK_BLOCKLY_STATE,
+  SENSOR_LCD_BLOCKLY_STATE,
+  SERVO_SWEEP_BLOCKLY_STATE,
+  generateArduinoCppFromBlockly,
+  registerArduinoBlocks,
+} from '../../engine/arduinoBlockly';
 import { isProgrammableChip, useCircuitStore } from '../../store/useCircuitStore';
 import { COMPONENT_DEFS } from '../../engine/componentMeta';
 
-let blocksRegistered = false;
-
-function registerCustomMcuBlocks() {
-  if (blocksRegistered) return;
-  blocksRegistered = true;
-
-  Blockly.setLocale(Vi as unknown as { [key: string]: string });
-
-  Blockly.defineBlocksWithJsonArray([
-    {
-      type: 'mcu_on_start',
-      message0: 'Khi bắt đầu %1 %2',
-      args0: [
-        { type: 'input_dummy' },
-        { type: 'input_statement', name: 'BODY' },
-      ],
-      colour: '#0284c7',
-      tooltip: 'Chạy một lần khi bắt đầu mô phỏng.',
-      helpUrl: '',
-    },
-    {
-      type: 'mcu_forever',
-      message0: 'Lặp mãi mãi %1 %2',
-      args0: [
-        { type: 'input_dummy' },
-        { type: 'input_statement', name: 'BODY' },
-      ],
-      colour: '#0284c7',
-      tooltip: 'Lặp lại liên tục trong suốt quá trình mô phỏng.',
-      helpUrl: '',
-    },
-    {
-      type: 'mcu_digital_write',
-      message0: 'Ghi chân Digital %1 mức %2',
-      args0: [
-        {
-          type: 'field_dropdown',
-          name: 'PIN',
-          options: [
-            ['D2', 'd2'],
-            ['D3', 'd3'],
-            ['D4', 'd4'],
-            ['D5', 'd5'],
-          ],
-        },
-        {
-          type: 'field_dropdown',
-          name: 'LEVEL',
-          options: [
-            ['CAO (5V)', 'HIGH'],
-            ['THẤP (0V)', 'LOW'],
-          ],
-        },
-      ],
-      previousStatement: null,
-      nextStatement: null,
-      colour: '#059669',
-      tooltip: 'Đặt điện áp ngõ ra của chân Digital (5V hoặc 0V).',
-      helpUrl: '',
-    },
-    {
-      type: 'mcu_analog_read',
-      message0: 'Đọc chân Analog A0',
-      output: 'Number',
-      colour: '#7c3aed',
-      tooltip: 'Trả về giá trị từ 0 đến 1023 tương ứng 0V – 5V tại chân A0.',
-      helpUrl: '',
-    },
-    {
-      type: 'mcu_lcd_print',
-      message0: 'In chữ ra LCD dòng %1: %2',
-      args0: [
-        {
-          type: 'field_dropdown',
-          name: 'LINE',
-          options: [
-            ['1', '1'],
-            ['2', '2'],
-          ],
-        },
-        {
-          type: 'input_value',
-          name: 'TEXT',
-          check: ['String', 'Number'],
-        },
-      ],
-      previousStatement: null,
-      nextStatement: null,
-      colour: '#0891b2',
-      tooltip: 'Hiển thị chuỗi ký tự hoặc giá trị cảm biến A0 lên màn hình LCD 16x2 (tối đa 16 ký tự).',
-      helpUrl: '',
-    },
-    {
-      type: 'mcu_wait',
-      message0: 'Chờ %1 giây',
-      args0: [
-        {
-          type: 'input_value',
-          name: 'SECONDS',
-          check: 'Number',
-        },
-      ],
-      previousStatement: null,
-      nextStatement: null,
-      colour: '#d97706',
-      tooltip: 'Tạm dừng thực thi trong khoảng thời gian (giây).',
-      helpUrl: '',
-    },
-  ]);
-}
-
-const TOOLBOX_CONFIG = {
-  kind: 'categoryToolbox',
-  contents: [
-    {
-      kind: 'category',
-      name: 'Điều khiển',
-      colour: '#0284c7',
-      contents: [
-        { kind: 'block', type: 'mcu_on_start' },
-        { kind: 'block', type: 'mcu_forever' },
-        {
-          kind: 'block',
-          type: 'mcu_wait',
-          inputs: {
-            SECONDS: { shadow: { type: 'math_number', fields: { NUM: 0.5 } } },
-          },
-        },
-      ],
-    },
-    {
-      kind: 'category',
-      name: 'Chân I/O & LCD',
-      colour: '#059669',
-      contents: [
-        { kind: 'block', type: 'mcu_digital_write' },
-        { kind: 'block', type: 'mcu_analog_read' },
-        {
-          kind: 'block',
-          type: 'mcu_lcd_print',
-          inputs: {
-            TEXT: { shadow: { type: 'text', fields: { TEXT: 'Xin chao!' } } },
-          },
-        },
-        { kind: 'block', type: 'text', fields: { TEXT: 'Mach Ky' } },
-      ],
-    },
-    {
-      kind: 'category',
-      name: 'Logic & Toán',
-      colour: '#7c3aed',
-      contents: [
-        { kind: 'block', type: 'controls_if' },
-        { kind: 'block', type: 'logic_compare' },
-        { kind: 'block', type: 'math_number', fields: { NUM: 512 } },
-        { kind: 'block', type: 'logic_boolean' },
-      ],
-    },
-  ],
-};
+const CODE_HEIGHT_KEY = 'mach_ky_code_height_v1';
+const CODE_WIDTH_KEY = 'mach_ky_code_width_v1';
+const DEFAULT_DOCK_HEIGHT = 340;
+const DEFAULT_SIDE_WIDTH = 600;
 
 const LIGHT_THEME = Blockly.Theme.defineTheme('machky_light', {
   name: 'machky_light',
@@ -188,11 +38,23 @@ const DARK_THEME = Blockly.Theme.defineTheme('machky_dark', {
     workspaceBackgroundColour: '#0f172a',
     toolboxBackgroundColour: '#1e293b',
     toolboxForegroundColour: '#f1f5f9',
-    flyoutBackgroundColour: '#0f172a',
+    flyoutBackgroundColour: '#1e293b',
     flyoutForegroundColour: '#f1f5f9',
     scrollbarColour: '#475569',
   },
 });
+
+function loadStoredSize(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(n)));
+  } catch {
+    return fallback;
+  }
+}
 
 export const CodeDrawer: React.FC = () => {
   const {
@@ -203,9 +65,9 @@ export const CodeDrawer: React.FC = () => {
     activeMcuId,
     setBlocklyState,
     setBlocklyStateForMcu,
+    setArduinoCodeForMcu,
     setActiveMcuId,
     arduinoCodeByMcu,
-    setArduinoCodeForMcu,
     theme,
     isSimulating,
     components,
@@ -217,22 +79,95 @@ export const CodeDrawer: React.FC = () => {
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
   const loadingRef = useRef(false);
   const [maximized, setMaximized] = useState(false);
-  const [sideMode, setSideMode] = useState<'blocks' | 'code'>('blocks');
+  const [activeTab, setActiveTab] = useState<'blocks' | 'code'>('blocks');
+  const [autoSyncCode, setAutoSyncCode] = useState(true);
+  const [generatedFallbackCode, setGeneratedFallbackCode] = useState<string>(() =>
+    generateArduinoCppFromBlockly(DEFAULT_BLINK_BLOCKLY_STATE)
+  );
+  const [dockHeight, setDockHeight] = useState<number>(() =>
+    typeof window !== 'undefined'
+      ? loadStoredSize(CODE_HEIGHT_KEY, DEFAULT_DOCK_HEIGHT, 200, Math.round(window.innerHeight * 0.78))
+      : DEFAULT_DOCK_HEIGHT
+  );
+  const [sideWidth, setSideWidth] = useState<number>(() =>
+    typeof window !== 'undefined'
+      ? loadStoredSize(CODE_WIDTH_KEY, DEFAULT_SIDE_WIDTH, 340, Math.round(window.innerWidth * 0.85))
+      : DEFAULT_SIDE_WIDTH
+  );
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
+  const [isCompact, setIsCompact] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
+  const [resizing, setResizing] = useState(false);
 
   const programmableChips = components.filter(isProgrammableChip);
   const activeChip =
     programmableChips.find((chip) => chip.id === activeMcuId) ?? programmableChips[0] ?? null;
 
   useEffect(() => {
+    const onWinResize = () => {
+      setIsDesktop(window.innerWidth >= 768);
+      setIsCompact(window.innerWidth < 640);
+    };
+    window.addEventListener('resize', onWinResize);
+    return () => window.removeEventListener('resize', onWinResize);
+  }, []);
+
+  // Đồng bộ 1-chiều từ workspace Blockly sang mã nguồn Arduino C++
+  const syncCodeFromState = (state: Record<string, unknown> | null) => {
+    const cpp = generateArduinoCppFromBlockly(state ?? DEFAULT_BLINK_BLOCKLY_STATE);
+    setGeneratedFallbackCode(cpp);
+    if (activeChip) {
+      setArduinoCodeForMcu(activeChip.id, cpp);
+    }
+    return cpp;
+  };
+
+  // Căn giữa & tính lại tỷ lệ hiển thị gọn gàng cho các khối lệnh trong workspace
+  const syncWorkspaceLayout = (ws: Blockly.WorkspaceSvg, shouldCenter: boolean) => {
+    const el = containerRef.current;
+    if (!el || el.clientWidth <= 0 || el.clientHeight <= 0) return;
+
+    Blockly.svgResize(ws);
+    if (!shouldCenter) return;
+
+    const topBlocks = ws.getTopBlocks(false);
+    if (topBlocks.length === 0) return;
+
+    ws.zoomToFit();
+    const minScale = window.innerWidth < 640 ? 0.5 : 0.6;
+    const maxScale = window.innerWidth < 640 ? 0.8 : 0.94;
+    if (ws.scale > maxScale || ws.scale < minScale) {
+      ws.setScale(Math.max(minScale, Math.min(maxScale, ws.scale)));
+    }
+    ws.scrollCenter();
+  };
+
+  useEffect(() => {
     if (!codeDrawerOpen || !containerRef.current) return;
-    registerCustomMcuBlocks();
+    registerArduinoBlocks();
 
     const ws = Blockly.inject(containerRef.current, {
-      toolbox: TOOLBOX_CONFIG,
+      toolbox: ARDUINO_TOOLBOX_CONFIG,
+      horizontalLayout: isCompact,
+      toolboxPosition: 'start',
       theme: theme === 'dark' ? DARK_THEME : LIGHT_THEME,
       grid: { spacing: 20, length: 2, colour: theme === 'dark' ? '#334155' : '#cbd5e1', snap: true },
       trashcan: true,
-      zoom: { controls: true, wheel: true, startScale: 0.9, maxScale: 1.8, minScale: 0.5 },
+      move: {
+        scrollbars: { horizontal: true, vertical: true },
+        drag: true,
+        wheel: true,
+      },
+      zoom: {
+        controls: true,
+        wheel: true,
+        startScale: isCompact ? 0.72 : 0.9,
+        maxScale: 1.6,
+        minScale: 0.42,
+      },
       sounds: false,
     });
     workspaceRef.current = ws;
@@ -246,7 +181,6 @@ export const CodeDrawer: React.FC = () => {
           ws
         );
       } catch {
-        // Fallback to default blink if stored state is invalid
         ws.clear();
         Blockly.serialization.workspaces.load(DEFAULT_BLINK_BLOCKLY_STATE, ws);
       } finally {
@@ -257,78 +191,281 @@ export const CodeDrawer: React.FC = () => {
     const activeState =
       activeChip ? blocklyStates[activeChip.id] ?? blocklyState : blocklyState;
     loadState(activeState);
+    if (autoSyncCode) {
+      syncCodeFromState(activeState);
+    } else {
+      setGeneratedFallbackCode(generateArduinoCppFromBlockly(activeState ?? DEFAULT_BLINK_BLOCKLY_STATE));
+    }
 
     const onChange = (event: Blockly.Events.Abstract) => {
       if (loadingRef.current || event.isUiEvent) return;
       const saved = Blockly.serialization.workspaces.save(ws) as Record<string, unknown>;
       if (activeChip) setBlocklyStateForMcu(activeChip.id, saved);
       else setBlocklyState(saved);
+      if (autoSyncCode) {
+        const cpp = generateArduinoCppFromBlockly(saved);
+        setGeneratedFallbackCode(cpp);
+        if (activeChip) setArduinoCodeForMcu(activeChip.id, cpp);
+      }
     };
     ws.addChangeListener(onChange);
 
-    // Resize smoothly after drawer paints
-    const t = window.setTimeout(() => Blockly.svgResize(ws), 40);
+    const resizeObs = new ResizeObserver(() => {
+      if (containerRef.current && containerRef.current.clientWidth > 0 && containerRef.current.clientHeight > 0) {
+        Blockly.svgResize(ws);
+      }
+    });
+    resizeObs.observe(containerRef.current);
+
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        syncWorkspaceLayout(ws, true);
+      });
+    });
+    const t = window.setTimeout(() => syncWorkspaceLayout(ws, true), 90);
     const onResize = () => Blockly.svgResize(ws);
     window.addEventListener('resize', onResize);
 
     return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
       window.clearTimeout(t);
+      resizeObs.disconnect();
       window.removeEventListener('resize', onResize);
       ws.removeChangeListener(onChange);
       ws.dispose();
       workspaceRef.current = null;
     };
-    // Re-init only when opening drawer or changing theme cleanly
+    // Chỉ khởi tạo lại khi mở ngăn, đổi giao diện, đổi chip hoặc vượt ngưỡng mobile/desktop
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codeDrawerOpen, theme, activeChip?.id]);
+  }, [codeDrawerOpen, theme, activeChip?.id, isCompact]);
 
   useEffect(() => {
     if (!activeMcuId && programmableChips[0]) setActiveMcuId(programmableChips[0].id);
-  }, [activeMcuId, programmableChips]);
+  }, [activeMcuId, programmableChips, setActiveMcuId]);
 
+  // Reflow & căn giữa lại khối lệnh khi chuyển về tab Khối hoặc phóng lớn/thu nhỏ panel
   useEffect(() => {
     const ws = workspaceRef.current;
     if (!ws) return;
+    if (activeTab === 'code' && autoSyncCode) {
+      const latest = Blockly.serialization.workspaces.save(ws) as Record<string, unknown>;
+      syncCodeFromState(latest);
+      return;
+    }
+    if (activeTab !== 'blocks') return;
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        syncWorkspaceLayout(ws, true);
+      });
+    });
+    const timer = window.setTimeout(() => syncWorkspaceLayout(ws, true), 70);
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [maximized, activeTab]);
+
+  // Chỉ gọi svgResize khi người dùng đang kéo thay đổi kích thước để không giật góc nhìn
+  useEffect(() => {
+    const ws = workspaceRef.current;
+    if (!ws || activeTab !== 'blocks') return;
     const frame = window.requestAnimationFrame(() => {
-      Blockly.svgResize(ws);
-      ws.scrollCenter();
+      syncWorkspaceLayout(ws, false);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [maximized, sideMode]);
+  }, [dockHeight, sideWidth, activeTab]);
 
   if (!codeDrawerOpen) return null;
 
-  const handleResetBlink = () => {
+  const loadPresetState = (preset: Record<string, unknown>, label: string) => {
     const ws = workspaceRef.current;
     if (!ws) return;
     loadingRef.current = true;
-    ws.clear();
-    Blockly.serialization.workspaces.load(DEFAULT_BLINK_BLOCKLY_STATE, ws);
-    loadingRef.current = false;
-    if (activeChip) setBlocklyStateForMcu(activeChip.id, DEFAULT_BLINK_BLOCKLY_STATE);
-    else setBlocklyState(DEFAULT_BLINK_BLOCKLY_STATE);
-    showToast('Đã khôi phục chương trình mẫu Blink D2.', 'success');
+    try {
+      ws.clear();
+      Blockly.serialization.workspaces.load(preset, ws);
+    } finally {
+      loadingRef.current = false;
+    }
+    if (activeChip) setBlocklyStateForMcu(activeChip.id, preset);
+    else setBlocklyState(preset);
+    syncCodeFromState(preset);
+    setActiveTab('blocks');
+    window.requestAnimationFrame(() => syncWorkspaceLayout(ws, true));
+    showToast(`Đã nạp mẫu "${label}"!`, 'success');
   };
+
+  // Kéo thay đổi chiều cao khi ngăn nằm phía dưới (docked mode)
+  const startVerticalResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = dockHeight;
+    setResizing(true);
+    let latestH = startH;
+
+    const onMove = (ev: PointerEvent) => {
+      const maxH = Math.round(window.innerHeight * 0.78);
+      latestH = Math.min(maxH, Math.max(200, Math.round(startH + (startY - ev.clientY))));
+      setDockHeight(latestH);
+    };
+    const onUp = () => {
+      setResizing(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      try {
+        window.localStorage.setItem(CODE_HEIGHT_KEY, String(latestH));
+      } catch {
+        // Bỏ qua lỗi lưu trữ
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Kéo thay đổi chiều rộng khi ngăn phóng lớn bên phải trên desktop
+  const startHorizontalResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sideWidth;
+    setResizing(true);
+    let latestW = startW;
+
+    const onMove = (ev: PointerEvent) => {
+      const maxW = Math.round(window.innerWidth * 0.85);
+      latestW = Math.min(maxW, Math.max(340, Math.round(startW + (startX - ev.clientX))));
+      setSideWidth(latestW);
+    };
+    const onUp = () => {
+      setResizing(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      try {
+        window.localStorage.setItem(CODE_WIDTH_KEY, String(latestW));
+      } catch {
+        // Bỏ qua lỗi lưu trữ
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const handleSwitchTab = (nextTab: 'blocks' | 'code') => {
+    if (nextTab === 'code' && autoSyncCode && workspaceRef.current) {
+      const saved = Blockly.serialization.workspaces.save(workspaceRef.current) as Record<string, unknown>;
+      syncCodeFromState(saved);
+    }
+    setActiveTab(nextTab);
+  };
+
+  const currentCodeValue = activeChip
+    ? arduinoCodeByMcu[activeChip.id] ?? generatedFallbackCode
+    : generatedFallbackCode;
+
+  const drawerStyle: React.CSSProperties | undefined = maximized
+    ? isDesktop
+      ? { width: `${sideWidth}px` }
+      : undefined
+    : { height: `${Math.min(dockHeight, Math.round((typeof window !== 'undefined' ? window.innerHeight : 800) * 0.78))}px` };
 
   return (
     <section
-      aria-label="Ngăn lập trình khối Blockly"
+      aria-label="Ngăn lập trình mã lệnh"
+      data-testid="code-drawer"
+      style={drawerStyle}
       className={
         maximized
-          ? 'fixed right-0 top-12 bottom-0 z-40 flex w-[50vw] min-w-[420px] flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900'
-          : 'relative z-20 flex h-[320px] sm:h-[340px] shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+          ? 'fixed inset-0 z-50 flex flex-col bg-white shadow-2xl dark:bg-slate-900 md:inset-auto md:right-0 md:top-14 md:bottom-0 md:z-40 md:border-l md:border-slate-200 md:dark:border-slate-800'
+          : 'relative z-20 flex shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
       }
     >
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-3 dark:border-slate-800">
-        <div className="flex min-w-0 items-center gap-3">
-          <h2 className="text-xs font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-            Mã lệnh khối
-          </h2>
+      {/* Thanh kéo đổi chiều cao (khi dock ở cạnh dưới) */}
+      {!maximized && (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Kéo để thay đổi chiều cao cửa sổ Mã lệnh"
+          title="Kéo lên/xuống để thay đổi chiều cao"
+          onPointerDown={startVerticalResize}
+          className={`group flex h-2 w-full shrink-0 cursor-row-resize touch-none items-center justify-center transition-colors ${
+            resizing ? 'bg-sky-500/20' : 'hover:bg-sky-500/15'
+          }`}
+        >
+          <span
+            className={`h-1 w-12 rounded-full transition-colors ${
+              resizing ? 'bg-sky-500' : 'bg-slate-300 group-hover:bg-sky-500 dark:bg-slate-700'
+            }`}
+          />
+        </div>
+      )}
+
+      {/* Thanh kéo đổi chiều rộng nằm gọn ở mép ngoài bên trái cửa sổ Mã lệnh (desktop) */}
+      {maximized && isDesktop && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Kéo để thay đổi chiều rộng cửa sổ Mã lệnh"
+          title="Kéo trái/phải để thay đổi chiều rộng"
+          onPointerDown={startHorizontalResize}
+          className={`group absolute right-full top-0 bottom-0 z-[90] flex w-2.5 cursor-col-resize touch-none items-center justify-center transition-colors ${
+            resizing ? 'bg-sky-500/25' : 'bg-transparent hover:bg-sky-500/15'
+          }`}
+        >
+          <span
+            className={`h-10 w-0.5 rounded-full transition-colors ${
+              resizing ? 'bg-sky-500' : 'bg-transparent group-hover:bg-sky-500'
+            }`}
+          />
+        </div>
+      )}
+
+      {/* Thanh tiêu đề kèm 2 tab độc lập Khối / Arduino */}
+      <div className="flex min-h-[44px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-1 dark:border-slate-800">
+        <div className="flex min-w-0 items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="Chế độ lập trình"
+            className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'blocks'}
+              onClick={() => handleSwitchTab('blocks')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'blocks'
+                  ? 'bg-white text-sky-700 shadow-sm dark:bg-slate-900 dark:text-sky-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <Blocks className="h-3.5 w-3.5" />
+              <span>Khối</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'code'}
+              onClick={() => handleSwitchTab('code')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'code'
+                  ? 'bg-white text-sky-700 shadow-sm dark:bg-slate-900 dark:text-sky-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <FileCode2 className="h-3.5 w-3.5" />
+              <span>Arduino</span>
+            </button>
+          </div>
+
           {programmableChips.length > 0 ? (
             <select
               value={activeChip?.id ?? ''}
               onChange={(e) => setActiveMcuId(e.target.value)}
-              className="max-w-[220px] rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="max-w-[125px] sm:max-w-[180px] truncate rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               aria-label="Chọn chip lập trình"
             >
               {programmableChips.map((chip) => (
@@ -338,61 +475,106 @@ export const CodeDrawer: React.FC = () => {
               ))}
             </select>
           ) : (
-            <span className="hidden md:inline text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              Thêm chip hỗ trợ lập trình vào vùng vẽ
+            <span className="hidden xl:inline text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              8 nhóm khối chuẩn Arduino C++
             </span>
           )}
           {isSimulating && activeChip && (
-            <span className="hidden lg:inline font-mono text-[11px] text-sky-700 dark:text-sky-400 whitespace-nowrap">
+            <span className="hidden xl:inline font-mono text-[11px] tabular-nums text-sky-700 dark:text-sky-400 whitespace-nowrap">
               A0: {simulationResult?.components[activeChip.id]?.analogReadA0 ?? 0} / 1023
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleResetBlink}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
-            title="Nạp chương trình mẫu nhấp nháy LED D2"
-          >
-            <RotateCcw className="h-3 w-3" />
-            <span>Mẫu Blink</span>
-          </button>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {activeTab === 'blocks' && (
+            <>
+              <button
+                type="button"
+                onClick={() => loadPresetState(DEFAULT_BLINK_BLOCKLY_STATE, 'Blink D2')}
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+                title="Nạp mẫu nhấp nháy LED D2"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span className="hidden sm:inline">Mẫu Blink</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => loadPresetState(SENSOR_LCD_BLOCKLY_STATE, 'Đọc cảm biến + LCD')}
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-cyan-200 bg-cyan-50/70 px-2 py-1 text-[11px] font-medium text-cyan-800 hover:bg-cyan-100 dark:border-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-300 whitespace-nowrap cursor-pointer"
+                title="Nạp mẫu đọc cảm biến A0 hiển thị lên LCD 16x2 và Serial"
+              >
+                <Cpu className="h-3 w-3" />
+                <span className="hidden sm:inline">Cảm biến + LCD</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => loadPresetState(SERVO_SWEEP_BLOCKLY_STATE, 'Quét Servo')}
+                className="hidden lg:inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+                title="Nạp mẫu quét Servo 0°–180° với vòng lặp for"
+              >
+                <span>Servo</span>
+              </button>
+            </>
+          )}
+          {activeTab === 'code' && (
+            <label className="hidden sm:inline-flex items-center gap-1.5 mr-1 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={autoSyncCode}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setAutoSyncCode(checked);
+                  if (checked && workspaceRef.current) {
+                    const saved = Blockly.serialization.workspaces.save(workspaceRef.current) as Record<string, unknown>;
+                    syncCodeFromState(saved);
+                  }
+                }}
+                className="accent-sky-600"
+              />
+              <span>Tự đồng bộ</span>
+            </label>
+          )}
           <button
             type="button"
             onClick={() => setMaximized((value) => !value)}
-            className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
-            aria-label={maximized ? 'Thu nhỏ ngăn lập trình' : 'Mở rộng ngăn lập trình sang bên phải'}
+            className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+            aria-label={maximized ? 'Thu nhỏ ngăn lập trình' : 'Mở rộng ngăn lập trình'}
+            title={maximized ? 'Thu về cạnh dưới' : 'Phóng lớn bên phải'}
           >
             {maximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>
           <button
             type="button"
             onClick={() => setCodeDrawerOpen(false)}
-            className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+            className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
             aria-label="Đóng ngăn mã lệnh"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
       </div>
-      {maximized && (
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-slate-200 px-3 dark:border-slate-800">
-          <button type="button" onClick={() => setSideMode('blocks')} className={`rounded-md px-2 py-1 text-[11px] ${sideMode === 'blocks' ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300' : 'text-slate-500'}`}>Khối</button>
-          <button type="button" onClick={() => setSideMode('code')} className={`rounded-md px-2 py-1 text-[11px] ${sideMode === 'code' ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300' : 'text-slate-500'}`}>Arduino</button>
-        </div>
-      )}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        {(!maximized || sideMode === 'blocks') && (
-          <div ref={containerRef} className={maximized ? 'h-full w-1/2 min-w-0 border-r border-slate-200 dark:border-slate-800' : 'h-full w-full'} />
-        )}
-        {maximized && (
+
+      {/* Nội dung chiếm trọn 100% khung của tab đang chọn */}
+      <div className="relative flex-1 min-h-0 overflow-hidden">
+        <div
+          ref={containerRef}
+          aria-hidden={activeTab !== 'blocks'}
+          className={`machky-blockly-host h-full w-full ${activeTab === 'blocks' ? 'block' : 'hidden'}`}
+        />
+        {activeTab === 'code' && (
           <textarea
-            value={activeChip ? arduinoCodeByMcu[activeChip.id] ?? '// Viết mã Arduino cho chip này\nvoid setup() {\n}\n\nvoid loop() {\n}\n' : '// Thêm chip để lập trình Arduino'}
-            onChange={(e) => activeChip && setArduinoCodeForMcu(activeChip.id, e.target.value)}
+            value={currentCodeValue}
+            onChange={(e) => {
+              const next = e.target.value;
+              setAutoSyncCode(false);
+              setGeneratedFallbackCode(next);
+              if (activeChip) setArduinoCodeForMcu(activeChip.id, next);
+            }}
             spellCheck={false}
             aria-label="Trình soạn mã Arduino"
-            className={sideMode === 'blocks' ? 'h-full w-1/2 resize-none bg-slate-950 p-3 font-mono text-xs leading-5 text-slate-100 outline-none' : 'h-full w-full resize-none bg-slate-950 p-3 font-mono text-xs leading-5 text-slate-100 outline-none'}
+            data-testid="arduino-code-editor"
+            className="h-full w-full resize-none bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-100 outline-none"
           />
         )}
       </div>

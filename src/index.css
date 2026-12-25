@@ -176,3 +176,95 @@ body,
 .studio-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.45);
 }
+
+/* Tinh chỉnh giao diện Blockly: khay danh mục gọn 168px, flyout rõ nét, ẩn thanh cuộn dọc thừa */
+.machky-blockly-host .injectionDiv {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.machky-blockly-host .blocklySvg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.machky-blockly-host .blocklyToolbox {
+  box-sizing: border-box;
+  border-right: 1px solid #e2e8f0;
+  padding-top: 6px;
+}
+
+.machky-blockly-host .blocklyToolbox:not([layout="h"]) {
+  width: 170px !important;
+  min-width: 160px;
+  max-width: 180px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+
+.machky-blockly-host .blocklyToolbox[layout="h"] {
+  border-right: none;
+  border-bottom: 1px solid #e2e8f0;
+  padding-top: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.dark .machky-blockly-host .blocklyToolbox {
+  border-right-color: #334155;
+  border-bottom-color: #334155;
+}
+
+.machky-blockly-host .blocklyToolboxCategory {
+  padding-left: 6px;
+  padding-right: 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.machky-blockly-host .blocklyFlyout {
+  z-index: 40;
+}
+
+.machky-blockly-host .blocklyFlyoutBackground {
+  fill-opacity: 1 !important;
+  stroke: #e2e8f0;
+  stroke-width: 1px;
+}
+
+.dark .machky-blockly-host .blocklyFlyoutBackground {
+  stroke: #334155;
+}
+
+.machky-blockly-host .blocklyFlyoutScrollbar {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.machky-blockly-host .blocklyFlyout:hover + .blocklyFlyoutScrollbar,
+.machky-blockly-host .blocklyFlyoutScrollbar:hover {
+  opacity: 0.55;
+  pointer-events: auto;
+}
+
+.machky-blockly-host .blocklyMainWorkspaceScrollbar .blocklyScrollbarBackground {
+  fill: transparent;
+}
+
+.machky-blockly-host .blocklyMainWorkspaceScrollbar .blocklyScrollbarHandle {
+  fill: rgba(100, 116, 139, 0.35);
+}
+
+.machky-blockly-host .blocklyMainWorkspaceScrollbar:hover .blocklyScrollbarHandle {
+  fill: rgba(100, 116, 139, 0.65);
+}
+
+.dark .machky-blockly-host .blocklyMainWorkspaceScrollbar .blocklyScrollbarHandle {
+  fill: rgba(148, 163, 184, 0.35);
+}
+

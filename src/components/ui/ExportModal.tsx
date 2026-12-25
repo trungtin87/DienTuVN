@@ -38,6 +38,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onNotify,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [pngNotice, setPngNotice] = useState<{ tone: 'info' | 'warning'; text: string } | null>(null);
   const report = useMemo(() => (open ? buildCircuitBom(project) : null), [open, project]);
 
   if (!open || !report) return null;
@@ -59,8 +60,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleExportPng = async () => {
-    const ok = await exportCanvasPngFile(project.project_name, isDark);
-    onNotify(ok ? 'Đã xuất ảnh sơ đồ PNG.' : 'Không thể xuất ảnh PNG.', ok ? 'success' : 'error');
+    const res = await exportCanvasPngFile(project, isDark);
+    if (!res.ok) {
+      onNotify('Không thể xuất ảnh PNG.', 'error');
+      return;
+    }
+    if (res.qrExceeded) {
+      const msg = `Mạch hơi lớn (${res.payloadBytes} byte > 2953 byte) nên vượt quá 1 mã QR. Ảnh PNG vẫn đã nhúng đầy đủ dữ liệu mạch bên trong file (metadata) để nhập lại bình thường!`;
+      setPngNotice({ tone: 'warning', text: msg });
+      onNotify('Đã xuất PNG kèm dữ liệu mạch (vượt dung lượng 1 mã QR).', 'info');
+    } else if (res.qrEmbedded) {
+      setPngNotice({
+        tone: 'info',
+        text: `Đã xuất PNG kèm mã QR và dữ liệu gốc (${res.payloadBytes} byte). Bạn có thể chọn chính ảnh PNG này ở nút Nhập để mở lại mạch.`,
+      });
+      onNotify('Đã xuất ảnh PNG kèm mã QR & dữ liệu mạch!', 'success');
+    } else {
+      onNotify('Đã xuất ảnh PNG kèm dữ liệu mạch.', 'success');
+    }
   };
 
   return (
@@ -143,11 +160,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   type="button"
                   onClick={handleExportPng}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  title="Xuất ảnh PNG có nhúng mã QR và dữ liệu mạch để mở lại"
                 >
                   <ImageIcon className="h-3.5 w-3.5" />
-                  <span>Ảnh .PNG</span>
+                  <span>PNG + QR</span>
                 </button>
               </div>
+              {pngNotice && (
+                <p
+                  role="status"
+                  className={`rounded-md px-2.5 py-1.5 text-[11px] leading-snug ${
+                    pngNotice.tone === 'warning'
+                      ? 'border border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
+                      : 'border border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200'
+                  }`}
+                >
+                  {pngNotice.text}
+                </p>
+              )}
             </div>
 
             <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800 space-y-2">

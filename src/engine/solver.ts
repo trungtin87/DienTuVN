@@ -3,6 +3,7 @@ import {
   extractCatalogResult,
   getCatalogBatteryPins,
   getCatalogBatteryVoltage,
+  getCatalogSensorOutputSpec,
   isCatalogBattery,
   stampCatalogComponent,
 } from './catalogSolver';
@@ -274,13 +275,7 @@ function getDefaultMcuState(): McuRuntimeState {
 }
 
 function isProgrammableChip(comp: CircuitComponent): boolean {
-  return (
-    comp.type === 'mcu' ||
-    comp.type === 'arduino_uno' ||
-    comp.type === 'microbit' ||
-    comp.type === 'microbit_breakout' ||
-    COMPONENT_DEFS[comp.type]?.category === 'csv_mcu'
-  );
+  return comp.type === 'mcu' || comp.type === 'arduino_uno';
 }
 
 function solveFixedTopology(
@@ -468,7 +463,7 @@ function solveFixedTopology(
           kind: 'bridge_dc',
         });
       }
-    } else if (comp.type === 'reg_78xx' && !comp.properties.burned) {
+    } else if ((comp.type === 'reg_78xx' || comp.type === 'reg_3v3') && !comp.properties.burned) {
       const vOut = regOutVoltages[comp.id] ?? 0;
       const nOut = graph.pinToNode[getPinKey(comp.id, 'out')];
       const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
@@ -480,6 +475,24 @@ function solveFixedTopology(
           voltage: vOut,
           rInt: 0.1,
           kind: 'reg_out',
+        });
+      }
+    } else if (
+      (comp.type === 'tmp36' || comp.type === 'pir_sensor' || comp.type === 'soil_moisture_sensor') &&
+      !comp.properties.burned &&
+      logicStates[comp.id]
+    ) {
+      const spec = getCatalogSensorOutputSpec(comp);
+      const nOut = spec ? graph.pinToNode[getPinKey(comp.id, spec.outPin)] : undefined;
+      const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
+      if (spec && nOut !== undefined && nGnd !== undefined) {
+        pushVs({
+          compId: `${comp.id}:sens`,
+          nPos: nOut,
+          nNeg: nGnd,
+          voltage: spec.voltage,
+          rInt: spec.rOut,
+          kind: 'logic',
         });
       }
     } else if (comp.type === 'ic_555' && !comp.properties.burned) {
@@ -807,7 +820,8 @@ function solveFixedTopology(
         }
         break;
       }
-      case 'mosfet_n': {
+      case 'mosfet_n':
+      case 'mosfet_p': {
         const nG = graph.pinToNode[getPinKey(comp.id, 'g')];
         const nD = graph.pinToNode[getPinKey(comp.id, 'd')];
         const nS = graph.pinToNode[getPinKey(comp.id, 's')];
@@ -844,7 +858,8 @@ function solveFixedTopology(
         stampConductance(n1, n2, 1 / (triacGateStates[comp.id] ? 0.5 : 1e8));
         break;
       }
-      case 'reg_78xx': {
+      case 'reg_78xx':
+      case 'reg_3v3': {
         const nIn = graph.pinToNode[getPinKey(comp.id, 'in')];
         const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
         stampConductance(nIn, nGnd, 1 / 1000);
@@ -1285,14 +1300,16 @@ export function solveCircuitSinglePass(
         rOff: R_LED_OFF,
       };
       optoOnStates[comp.id] = false;
-    } else if (comp.type === 'mosfet_n') {
+    } else if (comp.type === 'mosfet_n' || comp.type === 'mosfet_p') {
       mosfetOnStates[comp.id] = false;
     } else if (comp.type === 'scr') {
       scrOnStates[comp.id] = Boolean(comp.properties.latched);
     } else if (comp.type === 'triac') {
       triacGateStates[comp.id] = false;
-    } else if (comp.type === 'reg_78xx') {
+    } else if (comp.type === 'reg_78xx' || comp.type === 'reg_3v3') {
       regOutVoltages[comp.id] = 0;
+    } else if (comp.type === 'tmp36' || comp.type === 'pir_sensor' || comp.type === 'soil_moisture_sensor') {
+      logicStates[comp.id] = false;
     } else if (comp.type === 'led_rgb') {
       const vf = 2.0;
       for (const ch of RGB_PINS) {
@@ -1481,6 +1498,17 @@ export function solveCircuitSinglePass(
           mosfetOnStates[comp.id] = nextOn;
           changed = true;
         }
+      } else if (comp.type === 'mosfet_p') {
+        const nG = graph.pinToNode[getPinKey(comp.id, 'g')];
+        const nS = graph.pinToNode[getPinKey(comp.id, 's')];
+        if (nG === undefined || nS === undefined) continue;
+        const vgs = (solved.nodeVoltages[nG] ?? 0) - (solved.nodeVoltages[nS] ?? 0);
+        const vth = Math.abs(comp.properties.vgsThreshold ?? 2.5);
+        const nextOn = vgs <= -vth;
+        if (mosfetOnStates[comp.id] !== nextOn) {
+          mosfetOnStates[comp.id] = nextOn;
+          changed = true;
+        }
       } else if (comp.type === 'scr') {
         if (!scrOnStates[comp.id]) {
           const nA = graph.pinToNode[getPinKey(comp.id, 'a')];
@@ -1506,16 +1534,29 @@ export function solveCircuitSinglePass(
             changed = true;
           }
         }
-      } else if (comp.type === 'reg_78xx') {
+      } else if (comp.type === 'reg_78xx' || comp.type === 'reg_3v3') {
         const nIn = graph.pinToNode[getPinKey(comp.id, 'in')];
         const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
         const vIn = nIn !== undefined && nGnd !== undefined
           ? (solved.nodeVoltages[nIn] ?? 0) - (solved.nodeVoltages[nGnd] ?? 0)
           : 0;
-        const target = comp.properties.outputVoltage === 12 ? 12 : 5;
-        const nextVout = vIn >= target + 1.5 ? target : vIn > 1.5 ? Math.max(0, vIn - 1.5) : 0;
+        const is3v3 = comp.type === 'reg_3v3';
+        const target = is3v3 ? 3.3 : comp.properties.outputVoltage === 12 ? 12 : 5;
+        const dropout = is3v3 ? 1.0 : 1.5;
+        const nextVout = vIn >= target + dropout ? target : vIn > dropout ? Math.max(0, vIn - dropout) : 0;
         if (Math.abs((regOutVoltages[comp.id] ?? 0) - nextVout) > 0.05) {
           regOutVoltages[comp.id] = nextVout;
+          changed = true;
+        }
+      } else if (comp.type === 'tmp36' || comp.type === 'pir_sensor' || comp.type === 'soil_moisture_sensor') {
+        const nVcc = graph.pinToNode[getPinKey(comp.id, 'vcc')];
+        const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
+        const vDiff = nVcc !== undefined && nGnd !== undefined
+          ? Math.abs((solved.nodeVoltages[nVcc] ?? 0) - (solved.nodeVoltages[nGnd] ?? 0))
+          : 0;
+        const nextPowered = vDiff >= 2.0;
+        if (Boolean(logicStates[comp.id]) !== nextPowered) {
+          logicStates[comp.id] = nextPowered;
           changed = true;
         }
       } else if (comp.type === 'led_rgb' || comp.type === 'led_7seg') {
@@ -2328,7 +2369,7 @@ export function solveCircuitSinglePass(
         status: st?.mode ?? 'cutoff',
         bjtCurrents: { ib, ic, ie },
       };
-    } else if (comp.type === 'mosfet_n') {
+    } else if (comp.type === 'mosfet_n' || comp.type === 'mosfet_p') {
       const kG = getPinKey(comp.id, 'g');
       const kD = getPinKey(comp.id, 'd');
       const kS = getPinKey(comp.id, 's');
@@ -2414,7 +2455,7 @@ export function solveCircuitSinglePass(
         brightness: on ? 1 : 0,
         status: on ? 'on' : 'off',
       };
-    } else if (comp.type === 'reg_78xx') {
+    } else if (comp.type === 'reg_78xx' || comp.type === 'reg_3v3') {
       const kIn = getPinKey(comp.id, 'in');
       const kGnd = getPinKey(comp.id, 'gnd');
       const kOut = getPinKey(comp.id, 'out');
@@ -2425,14 +2466,15 @@ export function solveCircuitSinglePass(
       addInjection(kOut, iOut);
       addInjection(kGnd, -iOut);
       const drop = Math.max(0, (vIn - vGnd) - (vOut - vGnd));
+      const minOk = comp.type === 'reg_3v3' ? 2.8 : 4.0;
       componentResults[comp.id] = {
         id: comp.id,
         pinVoltages: { in: vIn, gnd: vGnd, out: vOut },
         current: Math.abs(iOut),
         voltageDrop: Math.abs(vOut - vGnd),
         power: Math.abs(iOut * drop),
-        brightness: vOut - vGnd >= 4.0 ? 1 : 0,
-        status: vOut - vGnd >= 4.0 ? 'ok' : 'off',
+        brightness: vOut - vGnd >= minOk ? 1 : 0,
+        status: vOut - vGnd >= minOk ? 'ok' : 'off',
       };
     } else if (comp.type === 'ic_555') {
       const kVcc = getPinKey(comp.id, 'vcc');

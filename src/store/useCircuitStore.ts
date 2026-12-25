@@ -12,6 +12,10 @@ import {
   projectPointToPolyline,
   splitPolylineWaypoints,
 } from '../utils/wireGeometry';
+import {
+  ensureComponentDesignators,
+  generateNextDesignator,
+} from '../utils/designator';
 import type {
   CircuitComponent,
   CircuitComponentProperties,
@@ -67,15 +71,7 @@ let overloadHeat: Record<string, number> = {};
 let simTimeSec = 0;
 
 export function isProgrammableChip(component: CircuitComponent): boolean {
-  if (
-    component.type === 'mcu' ||
-    component.type === 'arduino_uno' ||
-    component.type === 'microbit' ||
-    component.type === 'microbit_breakout'
-  ) {
-    return true;
-  }
-  return COMPONENT_DEFS[component.type]?.category === 'csv_mcu';
+  return component.type === 'mcu' || component.type === 'arduino_uno';
 }
 
 function getOscPhaseHighSnapshot(components: CircuitComponent[]): Record<string, boolean> {
@@ -199,6 +195,7 @@ interface CircuitState {
   setActiveWireColor: (color: string) => void;
   setSelection: (selection: Selection, source?: 'canvas' | 'palette') => void;
   toggleSelectComponent: (id: string) => void;
+  setSelectedComponentIds: (ids: string[]) => void;
   clearMultiSelection: () => void;
   setPendingWireFrom: (endpoint: WireEndpoint | null) => void;
   addPendingWaypoint: (pt: WireWaypoint) => void;
@@ -231,6 +228,7 @@ interface CircuitState {
   groupSelectedComponents: (name?: string) => string | null;
   ungroupComponents: (groupId: string) => void;
   saveGroupTemplate: (groupId: string, name?: string) => void;
+  saveProjectToLibrary: (name?: string) => void;
   insertGroupTemplate: (templateId: string, x: number, y: number) => void;
   deleteGroupTemplate: (templateId: string) => void;
   importGroupTemplate: (rawJson: string) => boolean;
@@ -312,10 +310,15 @@ function computeInstantSim(
   return result;
 }
 
-const initialProject =
+const rawInitialProject =
   typeof window !== 'undefined'
     ? loadProjectFromStorage() ?? DEFAULT_PROJECT
     : DEFAULT_PROJECT;
+
+const initialProject: CircuitProject = {
+  ...rawInitialProject,
+  components: ensureComponentDesignators(rawInitialProject.components),
+};
 
 const initialSavedGroups: SavedComponentGroup[] =
   typeof window !== 'undefined' ? loadSavedGroups() : [];
@@ -334,19 +337,17 @@ function persist(
   arduinoCodeByMcu?: Record<string, string>
 ) {
   if (typeof window !== 'undefined') {
-    const stored = loadProjectFromStorage();
-    const nextBlocklyStates = blocklyStates ?? stored?.blocklyStates ?? {};
-    const nextCanvasTexts = canvasTexts ?? stored?.canvasTexts ?? [];
+    const live = useCircuitStore.getState();
     saveProjectToStorage({
       project_name: projectName,
       version: '1.0',
       components,
       wires,
       junctions,
-      canvasTexts: nextCanvasTexts,
+      canvasTexts: canvasTexts ?? live.canvasTexts ?? [],
       blocklyState,
-      blocklyStates: nextBlocklyStates,
-      arduinoCodeByMcu: arduinoCodeByMcu ?? stored?.arduinoCodeByMcu ?? {},
+      blocklyStates: blocklyStates ?? live.blocklyStates ?? {},
+      arduinoCodeByMcu: arduinoCodeByMcu ?? live.arduinoCodeByMcu ?? {},
     });
   }
 }
@@ -435,7 +436,12 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   setActiveMcuId: (mcuId) => set({ activeMcuId: mcuId }),
   setGridMode: (gridMode) => set({ gridMode }),
   setSnapToGridEnabled: (snapToGridEnabled) => set({ snapToGridEnabled }),
-  setTextPlacementMode: (textPlacementMode) => set({ textPlacementMode }),
+  setTextPlacementMode: (textPlacementMode) =>
+    set(
+      textPlacementMode
+        ? { textPlacementMode: true, pendingWireFrom: null, pendingWaypoints: [] }
+        : { textPlacementMode: false }
+    ),
 
   addCanvasText: (text) => {
     const state = get();
@@ -479,6 +485,15 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       return {
         selectedComponentIds: nextIds,
         selection: nextSel,
+        selectionSource: 'canvas',
+      };
+    }),
+  setSelectedComponentIds: (ids) =>
+    set(() => {
+      const unique = Array.from(new Set(ids));
+      return {
+        selectedComponentIds: unique,
+        selection: unique.length > 0 ? { kind: 'component', id: unique[unique.length - 1] } : null,
         selectionSource: 'canvas',
       };
     }),
@@ -569,10 +584,13 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       properties: {
         ...def.defaultProperties,
         label: def.shortName,
+        ...(type !== 'wire_junction'
+          ? { designator: generateNextDesignator(type, state.components) }
+          : {}),
       },
     };
     const components = [...state.components, newComp];
-    if (state.isSimulating && (type === 'mcu' || COMPONENT_DEFS[type]?.category === 'csv_mcu' || type === 'arduino_uno' || type === 'microbit' || type === 'microbit_breakout')) {
+    if (state.isSimulating && (type === 'mcu' || type === 'arduino_uno')) {
       mcuRunners[id] = new McuBlocklyRunner(
         compileBlocklyWorkspace(state.blocklyStates[id] ?? state.blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE)
       );
@@ -681,7 +699,12 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       id: newId,
       x: snapToGrid(target.x + 60),
       y: snapToGrid(target.y + 60),
-      properties: { ...target.properties },
+      properties: {
+        ...target.properties,
+        ...(target.type !== 'wire_junction'
+          ? { designator: generateNextDesignator(target.type, state.components) }
+          : {}),
+      },
     };
     const components = [...state.components, copy];
     set({
@@ -1135,6 +1158,45 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     state.showToast(`Đã lưu "${tplName}" vào thư viện nhóm!`, 'success');
   },
 
+  saveProjectToLibrary: (name) => {
+    const state = get();
+    if (state.components.length === 0) {
+      state.showToast('Chưa có linh kiện nào để lưu vào thư viện.', 'info');
+      return;
+    }
+    const minX = Math.min(...state.components.map((c) => c.x));
+    const minY = Math.min(...state.components.map((c) => c.y));
+    const relComps = state.components.map((c) => {
+      const { groupId: _g, groupName: _n, ...rest } = c;
+      return {
+        ...rest,
+        x: c.x - minX,
+        y: c.y - minY,
+        properties: { ...c.properties },
+      };
+    });
+    const relWires = state.wires.map((w) => ({
+      ...w,
+      from: { ...w.from },
+      to: { ...w.to },
+      ...(w.waypoints
+        ? { waypoints: w.waypoints.map((pt) => ({ x: pt.x - minX, y: pt.y - minY })) }
+        : {}),
+    }));
+    const tplName = (name ?? state.projectName ?? 'Dự án đã lưu').trim() || 'Dự án đã lưu';
+    const tpl: SavedComponentGroup = {
+      id: `tpl_${Date.now()}`,
+      name: tplName,
+      createdAt: Date.now(),
+      components: relComps,
+      wires: relWires,
+    };
+    const next = [tpl, ...state.savedGroups].slice(0, 30);
+    set({ savedGroups: next });
+    saveSavedGroups(next);
+    state.showToast(`Đã lưu dự án "${tplName}" vào thư viện cục bộ!`, 'success');
+  },
+
   insertGroupTemplate: (templateId, x, y) => {
     const state = get();
     const tpl = state.savedGroups.find((g) => g.id === templateId);
@@ -1147,20 +1209,28 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const baseX = snapToGrid(x);
     const baseY = snapToGrid(y);
 
+    const runningComps: CircuitComponent[] = [...state.components];
     const addedComps: CircuitComponent[] = tpl.components.map((c) => {
       const def = COMPONENT_DEFS[c.type];
       const newId = generateId(def?.idPrefix ?? 'c', compIds);
       compIds.add(newId);
       idMap[c.id] = newId;
-      return {
+      const nextComp: CircuitComponent = {
         ...c,
         id: newId,
         x: baseX + c.x,
         y: baseY + c.y,
         groupId: newGroupId,
         groupName: tpl.name,
-        properties: { ...c.properties },
+        properties: {
+          ...c.properties,
+          ...(c.type !== 'wire_junction'
+            ? { designator: generateNextDesignator(c.type, runningComps) }
+            : {}),
+        },
       };
+      runningComps.push(nextComp);
+      return nextComp;
     });
 
     const addedWires: Wire[] = tpl.wires
@@ -1538,13 +1608,16 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const nextCanvasTexts = project.canvasTexts ?? state.canvasTexts ?? [];
     const nextArduinoCode = project.arduinoCodeByMcu ?? state.arduinoCodeByMcu ?? {};
     const nextJunctions = (project.junctions ?? []).map((j) => ({ ...j, wireIds: [...j.wireIds] }));
+    const nextComponents = ensureComponentDesignators(
+      project.components.map((c) => ({ ...c, properties: { ...c.properties } }))
+    );
     if (state.isSimulating) {
-      resetTransientRuntime(project.components, nextBlockly, nextBlocklyStates);
+      resetTransientRuntime(nextComponents, nextBlockly, nextBlocklyStates);
       for (const runner of Object.values(mcuRunners)) runner.step(0, 0);
     }
     const mcuStates = getMcuStatesSnapshot();
     const nextSim = state.isSimulating
-      ? solveCircuit(project.components, project.wires, {
+      ? solveCircuit(nextComponents, project.wires, {
           dt: DEFAULT_TRANSIENT_DT,
           transient: { capacitorVoltages, mcuStates },
           junctions: nextJunctions,
@@ -1553,8 +1626,13 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     if (nextSim) capacitorVoltages = { ...nextSim.nextCapacitorVoltages };
     set({
       projectName: project.project_name,
-      components: project.components.map((c) => ({ ...c, properties: { ...c.properties } })),
-      wires: project.wires.map((w) => ({ ...w, from: { ...w.from }, to: { ...w.to } })),
+      components: nextComponents,
+      wires: project.wires.map((w) => ({
+        ...w,
+        from: { ...w.from },
+        to: { ...w.to },
+        ...(w.waypoints ? { waypoints: w.waypoints.map((pt) => ({ ...pt })) } : {}),
+      })),
       junctions: nextJunctions,
       blocklyState: nextBlockly,
       blocklyStates: nextBlocklyStates,
@@ -1565,7 +1643,16 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       simulationResult: nextSim,
       mcuPinSnapshot: mcuStates,
     });
-    persist(project.project_name, project.components, project.wires, nextBlockly, nextJunctions, nextBlocklyStates, nextCanvasTexts);
+    persist(
+      project.project_name,
+      nextComponents,
+      project.wires,
+      nextBlockly,
+      nextJunctions,
+      nextBlocklyStates,
+      nextCanvasTexts,
+      nextArduinoCode
+    );
   },
 
   clearAll: () => {

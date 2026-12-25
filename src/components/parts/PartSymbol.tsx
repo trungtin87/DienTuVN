@@ -82,8 +82,8 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             className="fill-slate-800 stroke-slate-600 dark:stroke-slate-500"
             strokeWidth={2}
           />
-          <rect x={-35} y={-37} width={70} height={24} rx={5} fill="#d97706" />
-          <rect x={-35} y={-20} width={70} height={8} fill="#d97706" />
+          <rect x={-35} y={-37} width={70} height={24} rx={5} fill={properties.customColor || '#d97706'} />
+          <rect x={-35} y={-20} width={70} height={8} fill={properties.customColor || '#d97706'} />
           <text x={-20} y={-20} textAnchor="middle" fill="#fff" fontSize={14} fontWeight={700} className="select-none font-mono">+</text>
           <text x={20} y={-20} textAnchor="middle" fill="#fff" fontSize={16} fontWeight={700} className="select-none font-mono">-</text>
           <g transform={`translate(0, 16) rotate(${-component.rotation})`}>
@@ -120,8 +120,8 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             className="fill-slate-800 stroke-slate-600 dark:stroke-slate-500"
             strokeWidth={2}
           />
-          <rect x={18} y={-23} width={23} height={46} rx={5} fill="#0284c7" />
-          <rect x={16} y={-23} width={8} height={46} fill="#0284c7" />
+          <rect x={18} y={-23} width={23} height={46} rx={5} fill={properties.customColor || '#0284c7'} />
+          <rect x={16} y={-23} width={8} height={46} fill={properties.customColor || '#0284c7'} />
           <text x={30} y={5} textAnchor="middle" fill="#fff" fontSize={14} fontWeight={700} className="select-none font-mono">+</text>
           <text x={-32} y={5} textAnchor="middle" fill="#cbd5e1" fontSize={16} fontWeight={700} className="select-none font-mono">-</text>
           <g transform={`translate(-8, 0) rotate(${-component.rotation})`}>
@@ -146,7 +146,12 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             width={68}
             height={28}
             rx={10}
-            className="fill-[#e7d3ad] dark:fill-[#d6c096] stroke-[#927a52]"
+            fill={properties.customColor || undefined}
+            className={
+              properties.customColor
+                ? 'stroke-[#524633]'
+                : 'fill-[#e7d3ad] dark:fill-[#d6c096] stroke-[#927a52]'
+            }
             strokeWidth={1.75}
           />
           <rect x={-22} y={-13} width={6} height={26} fill={b1} />
@@ -310,7 +315,8 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             width={52}
             height={54}
             rx={6}
-            className="fill-sky-900 stroke-sky-700"
+            fill={properties.customColor || undefined}
+            className={properties.customColor ? 'stroke-slate-600' : 'fill-sky-900 stroke-sky-700'}
             strokeWidth={2}
           />
           {/* Polarity stripe (-) on right */}
@@ -343,12 +349,15 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
     case 'led': {
       const ledColor = properties.color ?? 'red';
       const meta = LED_COLOR_MAP[ledColor] ?? LED_COLOR_MAP.red;
+      const customHex = properties.customColor?.trim();
+      const effectiveHex = customHex || meta.hex;
+      const effectiveGlow = customHex || meta.glow;
       const isOn = isSimulating && simResult?.status === 'on';
       const isOver = isSimulating && simResult?.status === 'overcurrent';
       const isRev = isSimulating && simResult?.status === 'reverse_biased';
       const brightness = isOver ? 1 : simResult?.brightness ?? 0;
 
-      const bodyFill = isOn || isOver ? meta.hex : meta.hex + '40';
+      const bodyFill = isOn || isOver ? effectiveHex : effectiveHex + '40';
       const glowRadius = 18 + brightness * 36;
 
       return (
@@ -366,16 +375,16 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
               cx={0}
               cy={-8}
               r={glowRadius}
-              fill={isOver ? '#f97316' : meta.glow}
+              fill={isOver ? '#f97316' : effectiveGlow}
               opacity={isOver ? 0.5 : 0.16 + brightness * 0.36}
             />
           )}
-          <rect x={-26} y={8} width={52} height={10} rx={3} fill={bodyFill} stroke={meta.hex} strokeWidth={1.75} />
+          <rect x={-26} y={8} width={52} height={10} rx={3} fill={bodyFill} stroke={effectiveHex} strokeWidth={1.75} />
           <rect x={21} y={8} width={5} height={10} fill="rgba(15,23,42,0.28)" />
           <path
             d="M -22 8 L -22 -8 A 22 22 0 0 1 22 -8 L 22 8 Z"
             fill={isOver ? '#fef08a' : bodyFill}
-            stroke={isOver ? '#dc2626' : meta.hex}
+            stroke={isOver ? '#dc2626' : effectiveHex}
             strokeWidth={2}
           />
           <path
@@ -423,7 +432,12 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             width={80}
             height={36}
             rx={6}
-            className="fill-white dark:fill-slate-800 stroke-slate-300 dark:stroke-slate-600"
+            fill={properties.customColor || undefined}
+            className={
+              properties.customColor
+                ? 'stroke-slate-400 dark:stroke-slate-600'
+                : 'fill-white dark:fill-slate-800 stroke-slate-300 dark:stroke-slate-600'
+            }
             strokeWidth={1.75}
           />
           <circle cx={-26} cy={0} r={5} className="fill-slate-700 dark:fill-slate-200" />
@@ -477,7 +491,7 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             cx={0}
             cy={0}
             r={closed ? 12 : 14}
-            fill={closed ? '#059669' : '#ef4444'}
+            fill={closed ? '#059669' : properties.customColor || '#ef4444'}
             stroke="#fff"
             strokeWidth={2}
             className={isSimulating ? 'cursor-pointer' : ''}
@@ -785,28 +799,44 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
       const cols = Math.min(32, Math.max(2, properties.matrixCols ?? 8));
       const rows = Math.min(32, Math.max(2, properties.matrixRows ?? 8));
       const pattern = (properties.matrixPattern ?? '').split('\n');
-      const width = Math.min(240, cols * 10);
-      const height = Math.min(240, rows * 10);
+      const stepX = Math.min(10, 220 / cols);
+      const stepY = Math.min(10, 220 / rows);
+      const width = cols * stepX;
+      const height = rows * stepY;
+      const dotR = Math.max(1.8, Math.min(stepX, stepY) * 0.34);
+      const powered = isSimulating ? (simResult?.status === 'on' || (simResult?.brightness ?? 0) > 0.05) : true;
+      const baseColor = properties.matrixColor ?? '#ef4444';
       const dots: React.ReactNode[] = [];
       for (let y = 0; y < rows; y++) {
         for (let x = 0; x < cols; x++) {
           const active = pattern[y]?.[x] === '1';
+          const lit = active && powered;
           dots.push(
             <circle
               key={`${x}-${y}`}
-              cx={-width / 2 + 5 + x * 10}
-              cy={-height / 2 + 5 + y * 10}
-              r={3.2}
-              fill={active ? (properties.matrixColor ?? '#ef4444') : '#334155'}
-              stroke={active ? '#fecaca' : '#1e293b'}
-              strokeWidth={0.6}
+              cx={-width / 2 + stepX / 2 + x * stepX}
+              cy={-height / 2 + stepY / 2 + y * stepY}
+              r={dotR}
+              fill={lit ? baseColor : active ? '#475569' : '#1e293b'}
+              fillOpacity={lit ? (isSimulating ? 1 : 0.72) : 1}
+              stroke={lit && isSimulating ? '#fecaca' : '#0f172a'}
+              strokeWidth={0.5}
             />
           );
         }
       }
       return (
         <g>
-          <rect x={-width / 2 - 8} y={-height / 2 - 8} width={width + 16} height={height + 16} rx={5} fill="#0f172a" stroke="#475569" strokeWidth={2} />
+          <rect
+            x={-width / 2 - 8}
+            y={-height / 2 - 8}
+            width={width + 16}
+            height={height + 16}
+            rx={5}
+            fill="#0f172a"
+            stroke={isSimulating && powered ? baseColor : '#475569'}
+            strokeWidth={2}
+          />
           {dots}
           {[['vcc', -40], ['gnd', -20], ['din', 20], ['clk', 40]].map(([pin, x]) => (
             <line key={String(pin)} x1={Number(x)} y1={height / 2 + 8} x2={Number(x)} y2={height / 2 + 22} stroke="#94a3b8" strokeWidth={2.5} />
@@ -1221,7 +1251,7 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
           <line x1={-20} y1={24} x2={-20} y2={40} stroke="#94a3b8" strokeWidth={3} />
           <line x1={20} y1={24} x2={20} y2={40} stroke="#94a3b8" strokeWidth={3} />
           {/* Warm incandescent halo */}
-          {isOn && <circle cx={0} cy={-8} r={24 + brightness * 28} fill="#fde047" opacity={0.18 + brightness * 0.4} />}
+          {isOn && <circle cx={0} cy={-8} r={24 + brightness * 28} fill={properties.customColor || '#fde047'} opacity={0.18 + brightness * 0.4} />}
           {/* Screw base */}
           <rect x={-14} y={14} width={28} height={14} rx={3} fill="#64748b" stroke="#334155" strokeWidth={1.5} />
           <line x1={-14} y1={19} x2={14} y2={19} stroke="#94a3b8" strokeWidth={1.5} />
@@ -1231,9 +1261,9 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             cx={0}
             cy={-8}
             r={26}
-            fill={isOn ? '#fef08a' : '#f1f5f9'}
+            fill={isOn ? properties.customColor || '#fef08a' : '#f1f5f9'}
             fillOpacity={isOn ? 0.92 : 0.65}
-            stroke={isOn ? '#eab308' : '#64748b'}
+            stroke={isOn ? properties.customColor || '#eab308' : '#64748b'}
             strokeWidth={2}
           />
           {/* Filament */}
@@ -1420,7 +1450,7 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             width={76}
             height={80}
             rx={16}
-            fill={isBurned ? '#450a0a' : isOverheated ? '#7c2d12' : '#334155'}
+            fill={isBurned ? '#450a0a' : isOverheated ? '#7c2d12' : properties.customColor || '#334155'}
             stroke={isBurned ? '#dc2626' : isOverheated ? '#f97316' : '#64748b'}
             strokeWidth={2}
           />

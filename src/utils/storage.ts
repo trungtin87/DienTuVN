@@ -1,5 +1,6 @@
 import { COMPONENT_DEFS } from '../engine/componentMeta';
 import type { CircuitProject, SavedComponentGroup } from '../engine/types';
+import { ensureComponentDesignators } from './designator';
 
 const STORAGE_KEY = 'mach_ky_current_project_v1';
 const THEME_KEY = 'mach_ky_theme_v1';
@@ -108,7 +109,7 @@ export function parseProjectJson(raw: string): CircuitProject | null {
           ? parsed.project_name.trim()
           : 'mach_moi',
       version: typeof parsed.version === 'string' ? parsed.version : '1.0',
-      components,
+      components: ensureComponentDesignators(components),
       wires,
       junctions,
       canvasTexts: Array.isArray(parsed.canvasTexts)
@@ -126,6 +127,16 @@ export function parseProjectJson(raw: string): CircuitProject | null {
             y: text.y,
             fontSize: typeof text.fontSize === 'number' ? text.fontSize : 16,
             color: typeof text.color === 'string' ? text.color : '#334155',
+            ...(text.fontFamily === 'mono' || text.fontFamily === 'sans' || text.fontFamily === 'serif'
+              ? { fontFamily: text.fontFamily }
+              : {}),
+            ...(typeof text.bold === 'boolean' ? { bold: text.bold } : {}),
+            ...(typeof text.italic === 'boolean' ? { italic: text.italic } : {}),
+            ...(typeof text.rotation === 'number' && Number.isFinite(text.rotation)
+              ? { rotation: text.rotation }
+              : {}),
+            ...(typeof text.bgColor === 'string' ? { bgColor: text.bgColor } : {}),
+            ...(typeof text.borderColor === 'string' ? { borderColor: text.borderColor } : {}),
           }))
         : [],
       blocklyState:

@@ -1,7 +1,6 @@
 import { COMPONENT_DEFS, getBreadboardInternalGroups, getPinKey } from './componentMeta';
 import {
   BREADBOARD_LARGE_COLS,
-  BREADBOARD_SMALL_COLS,
   getBreadboardInternalGroupsForCols,
 } from './componentMetaCatalog';
 import type { CircuitComponent, Wire, WireJunction } from './types';
@@ -63,7 +62,6 @@ class UnionFind {
 }
 
 const BREADBOARD_GROUPS = getBreadboardInternalGroups();
-const BREADBOARD_SMALL_GROUPS = getBreadboardInternalGroupsForCols(BREADBOARD_SMALL_COLS);
 const BREADBOARD_LARGE_GROUPS = getBreadboardInternalGroupsForCols(BREADBOARD_LARGE_COLS);
 
 /**
@@ -94,13 +92,6 @@ export function buildCircuitGraph(
     // Merge breadboard internal conductive rails and 5-hole strips
     if (comp.type === 'breadboard') {
       for (const group of BREADBOARD_GROUPS) {
-        const firstKey = getPinKey(comp.id, group[0]);
-        for (let i = 1; i < group.length; i++) {
-          uf.union(firstKey, getPinKey(comp.id, group[i]));
-        }
-      }
-    } else if (comp.type === 'breadboard_small') {
-      for (const group of BREADBOARD_SMALL_GROUPS) {
         const firstKey = getPinKey(comp.id, group[0]);
         for (let i = 1; i < group.length; i++) {
           uf.union(firstKey, getPinKey(comp.id, group[i]));
@@ -167,10 +158,7 @@ export function buildCircuitGraph(
       c.type === 'battery_1v5' ||
       c.type === 'battery_coin_3v' ||
       c.type === 'solar_cell' ||
-      c.type === 'potato_battery' ||
-      c.type === 'lemon_battery' ||
-      c.type === 'power_supply' ||
-      c.type === 'function_generator'
+      c.type === 'power_supply'
   );
   if (firstBattery) {
     const negKey = getPinKey(firstBattery.id, 'neg');
@@ -179,13 +167,7 @@ export function buildCircuitGraph(
     }
   } else {
     const firstMcu = components.find(
-      (c) =>
-        c.type === 'mcu' ||
-        c.type === 'arduino_uno' ||
-        c.type === 'microbit' ||
-        c.type === 'microbit_breakout' ||
-        COMPONENT_DEFS[c.type]?.category === 'csv_mcu' ||
-        c.type === 'usb_a'
+      (c) => c.type === 'mcu' || c.type === 'arduino_uno'
     );
     if (firstMcu) {
       const gndKey = getPinKey(firstMcu.id, 'gnd');

@@ -6,23 +6,11 @@ const R_ON = 0.01;
 const R_OFF = 1e9;
 const R_HIGHZ = 1e7;
 
-export interface CatalogVoltageSource {
-  compId: string;
-  nPos: number;
-  nNeg: number;
-  voltage: number;
-  rInt: number;
-}
-
 const BATTERY_TYPES = new Set([
   'battery_1v5',
   'battery_coin_3v',
   'solar_cell',
-  'potato_battery',
-  'lemon_battery',
   'power_supply',
-  'function_generator',
-  'usb_a',
 ]);
 
 export function getCatalogBatteryVoltage(comp: CircuitComponent): number {
@@ -36,16 +24,8 @@ export function getCatalogBatteryVoltage(comp: CircuitComponent): number {
       const light = Math.max(0, Math.min(100, comp.properties.lightLevel ?? 80));
       return Number((base * (light / 100)).toFixed(2));
     }
-    case 'potato_battery':
-      return comp.properties.voltage ?? 0.9;
-    case 'lemon_battery':
-      return comp.properties.voltage ?? 1.0;
     case 'power_supply':
       return comp.properties.voltage ?? 12;
-    case 'function_generator':
-      return comp.properties.voltage ?? 5;
-    case 'usb_a':
-      return 5.0;
     default:
       return 0;
   }
@@ -53,7 +33,6 @@ export function getCatalogBatteryVoltage(comp: CircuitComponent): number {
 
 export function getCatalogBatteryPins(comp: CircuitComponent): [string, string] | null {
   if (!BATTERY_TYPES.has(comp.type)) return null;
-  if (comp.type === 'usb_a') return ['vcc', 'gnd'];
   return ['pos', 'neg'];
 }
 
@@ -61,24 +40,38 @@ export function isCatalogBattery(comp: CircuitComponent): boolean {
   return BATTERY_TYPES.has(comp.type);
 }
 
+/** Tính điện áp ngõ ra mong muốn cho các cảm biến chủ động khi đã được cấp nguồn VCC–GND */
+export function getCatalogSensorOutputSpec(
+  comp: CircuitComponent
+): { outPin: string; voltage: number; rOut: number } | null {
+  switch (comp.type) {
+    case 'tmp36': {
+      const tempC = Math.max(-40, Math.min(125, comp.properties.temperatureC ?? 25));
+      const vOut = Math.max(0.1, Math.min(1.75, 0.5 + 0.01 * tempC));
+      return { outPin: 'vout', voltage: vOut, rOut: 50 };
+    }
+    case 'pir_sensor': {
+      const vOut = comp.properties.motionDetected ? 3.3 : 0;
+      return { outPin: 'sig', voltage: vOut, rOut: 100 };
+    }
+    case 'soil_moisture_sensor': {
+      const pct = Math.max(0, Math.min(100, comp.properties.soilMoisture ?? 45));
+      // Đất khô (0%) ~4.2V, đất ướt bão hòa (100%) ~1.2V
+      const vOut = 4.2 - 3.0 * (pct / 100);
+      return { outPin: 'sig', voltage: vOut, rOut: 100 };
+    }
+    default:
+      return null;
+  }
+}
+
 export function getCatalogTwoPinResistance(comp: CircuitComponent): number | null {
   switch (comp.type) {
-    case 'graphite':
-      return comp.properties.resistance ?? 100;
-    case 'pencil':
-      return comp.properties.resistance ?? 500;
-    case 'eraser':
-      return comp.properties.resistance ?? 1_000_000_000;
-    case 'paperclip':
-      return comp.properties.resistance ?? 0.05;
-    case 'banana':
-      return comp.properties.resistance ?? 10_000;
     case 'light_bulb':
       return comp.properties.resistance ?? 48;
     case 'capacitor_nonpol':
       return R_HIGHZ;
     case 'photodiode':
-    case 'ambient_light_sensor':
       return getLdrResistance(comp.properties.lightLevel ?? 50);
     case 'flex_sensor': {
       const deg = Math.max(0, Math.min(180, comp.properties.bendAngle ?? 0));
@@ -91,12 +84,6 @@ export function getCatalogTwoPinResistance(comp: CircuitComponent): number | nul
     }
     case 'tilt_sensor':
       return comp.properties.tilted ? R_OFF : R_ON;
-    case 'vibration_motor':
-      return 30;
-    case 'hobby_gearmotor':
-      return 45;
-    case 'motor_dc_encoder':
-      return 40;
     case 'oscilloscope':
       return 1e8;
     default:
@@ -108,19 +95,10 @@ export function getCatalogTwoPinIds(comp: CircuitComponent): [string, string] | 
   switch (comp.type) {
     case 'photodiode':
       return ['anode', 'cathode'];
-    case 'vibration_motor':
-    case 'hobby_gearmotor':
-    case 'motor_dc_encoder':
     case 'oscilloscope':
       return ['pos', 'neg'];
-    case 'graphite':
-    case 'pencil':
-    case 'eraser':
-    case 'paperclip':
-    case 'banana':
     case 'light_bulb':
     case 'capacitor_nonpol':
-    case 'ambient_light_sensor':
     case 'flex_sensor':
     case 'force_sensor':
     case 'tilt_sensor':
@@ -154,13 +132,10 @@ export function stampCatalogComponent(
       stampConductance(nCom, nT2, 1 / (pos === 1 ? R_ON : R_OFF));
       return true;
     }
-    case 'dip_switch_dpst':
-    case 'dip_switch_4':
-    case 'dip_switch_6': {
-      const count = comp.type === 'dip_switch_dpst' ? 2 : comp.type === 'dip_switch_4' ? 4 : 6;
+    case 'dip_switch_4': {
       const states = comp.properties.dipStates ?? [];
-      for (let i = 1; i <= count; i++) {
-        const closed = Boolean(states[i - 1] ?? (count === 2 ? comp.properties.closed : false));
+      for (let i = 1; i <= 4; i++) {
+        const closed = Boolean(states[i - 1]);
         stampConductance(
           graph.pinToNode[getPinKey(comp.id, `a${i}`)],
           graph.pinToNode[getPinKey(comp.id, `b${i}`)],
@@ -171,94 +146,19 @@ export function stampCatalogComponent(
     }
     case 'neopixel':
     case 'neopixel_ring_12':
-    case 'neopixel_ring_16':
-    case 'neopixel_ring_24':
-    case 'neopixel_strip_4':
-    case 'neopixel_strip_6':
     case 'neopixel_strip_8':
-    case 'neopixel_strip_10':
-    case 'neopixel_strip_12':
-    case 'neopixel_strip_16':
-    case 'neopixel_strip_20':
-    case 'clock_display_7seg':
+    case 'led_matrix_custom':
     case 'tmp36':
-    case 'gas_sensor':
     case 'pir_sensor':
-    case 'soil_moisture_sensor':
-    case 'ultrasonic_3pin':
-    case 'ir_sensor':
-    case 'ir_remote': {
+    case 'soil_moisture_sensor': {
       const nVcc = graph.pinToNode[getPinKey(comp.id, 'vcc')];
       const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
       stampConductance(nVcc, nGnd, 1 / 500);
       return true;
     }
-    case 'lcd_16x2_parallel': {
-      const nVdd = graph.pinToNode[getPinKey(comp.id, 'vdd')];
-      const nVss = graph.pinToNode[getPinKey(comp.id, 'vss')];
-      stampConductance(nVdd, nVss, 1 / 500);
-      return true;
-    }
-    case 'reg_3v3': {
-      const nIn = graph.pinToNode[getPinKey(comp.id, 'in')];
-      const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
-      stampConductance(nIn, nGnd, 1 / 2000);
-      return true;
-    }
-    case 'nmos_small':
-    case 'pmos_small':
-    case 'mosfet_p':
-    case 'tip120': {
-      const p1 = comp.type === 'tip120' ? 'collector' : 'd';
-      const p2 = comp.type === 'tip120' ? 'emitter' : 's';
-      const n1 = graph.pinToNode[getPinKey(comp.id, p1)];
-      const n2 = graph.pinToNode[getPinKey(comp.id, p2)];
-      stampConductance(n1, n2, 1 / R_HIGHZ);
-      return true;
-    }
-    case 'relay_dpdt': {
-      const nA1 = graph.pinToNode[getPinKey(comp.id, 'a1')];
-      const nA2 = graph.pinToNode[getPinKey(comp.id, 'a2')];
-      stampConductance(nA1, nA2, 1 / 70);
-      return true;
-    }
     case 'wire_junction':
-    case 'header_8pin':
-    case 'breadboard_small':
     case 'breadboard_large':
-    case 'keypad_4x4':
-    case 'arduino_uno':
-    case 'microbit':
-    case 'microbit_breakout':
-    case 'attiny':
-    case 'ic_556':
-    case 'opamp_741':
-    case 'ic_lm339':
-    case 'ic_lm393':
-    case 'l293d':
-    case 'ic_7400':
-    case 'ic_7402':
-    case 'ic_7408':
-    case 'ic_7432':
-    case 'ic_7486':
-    case 'ic_7404':
-    case 'ic_7414':
-    case 'ic_74132':
-    case 'ic_7410':
-    case 'ic_7411':
-    case 'ic_7427':
-    case 'ic_7420':
-    case 'ic_7421':
-    case 'ic_7473':
-    case 'ic_7474':
-    case 'ic_7475':
-    case 'ic_7493':
-    case 'ic_7483':
-    case 'ic_74595':
-    case 'ic_cd4017':
-    case 'ic_cd4511':
-    case 'ic_pcf8574': {
-      // Đảm bảo không bị suy biến ma trận cho linh kiện catalog
+    case 'arduino_uno': {
       const def = COMPONENT_DEFS[comp.type];
       if (def && def.pins.length > 0 && graph.groundNode >= 0) {
         const vccPin = def.pins.find((p) => p.label === 'VCC' || p.id === 'vcc' || p.id === 'v5');
@@ -274,27 +174,6 @@ export function stampCatalogComponent(
       return true;
     }
     default:
-      if (comp.type.startsWith('csv_')) {
-        const def = COMPONENT_DEFS[comp.type];
-        if (def) {
-          const vccPin = def.pins.find((p) => p.id === 'vcc' || p.id === '5v' || p.id === '3v3' || p.id === 'pos');
-          const gndPin = def.pins.find((p) => p.id === 'gnd' || p.id === 'neg');
-          if (vccPin && gndPin) {
-            stampConductance(
-              graph.pinToNode[getPinKey(comp.id, vccPin.id)],
-              graph.pinToNode[getPinKey(comp.id, gndPin.id)],
-              1 / 1000
-            );
-          } else if (def.pins.length === 2) {
-            stampConductance(
-              graph.pinToNode[getPinKey(comp.id, def.pins[0].id)],
-              graph.pinToNode[getPinKey(comp.id, def.pins[1].id)],
-              1 / 1000
-            );
-          }
-        }
-        return true;
-      }
       return false;
   }
 }
@@ -353,11 +232,6 @@ export function extractCatalogResult(
     }
     const brightness =
       comp.type === 'light_bulb' ? Math.max(0, Math.min(1, voltageDrop / 6)) : 0;
-    const isRunning =
-      (comp.type === 'vibration_motor' ||
-        comp.type === 'hobby_gearmotor' ||
-        comp.type === 'motor_dc_encoder') &&
-      voltageDrop >= 1.0;
     return {
       addedSourceCurrent: 0,
       result: {
@@ -366,25 +240,102 @@ export function extractCatalogResult(
         current,
         voltageDrop,
         power: Math.abs(current * voltageDrop),
-        brightness: isRunning ? 1 : brightness,
-        status: isRunning
-          ? 'running'
-          : comp.type === 'light_bulb' && brightness > 0.05
+        brightness,
+        status:
+          comp.type === 'light_bulb' && brightness > 0.05
             ? 'on'
-            : Math.abs(current) >= 1e-5
-              ? 'ok'
-              : 'open',
+            : comp.type === 'tilt_sensor'
+              ? comp.properties.tilted
+                ? 'open'
+                : 'closed'
+              : Math.abs(current) >= 1e-5
+                ? 'ok'
+                : 'open',
         ...(comp.type === 'oscilloscope' ? { meterValue: v1 - v2 } : {}),
         effectiveResistance: r2,
       },
     };
   }
 
-  const vccPin = def.pins.find((p) => p.id === 'vcc' || p.id === 'vdd' || p.id === 'v5' || p.label === 'VCC');
-  const gndPin = def.pins.find((p) => p.id === 'gnd' || p.id === 'vss' || p.label === 'GND');
+  if (comp.type === 'slideswitch') {
+    const pos = comp.properties.switchPos ?? 0;
+    const targetPin = pos === 0 ? 't1' : 't2';
+    const vCom = resPins.com ?? 0;
+    const vT = resPins[targetPin] ?? 0;
+    const current = (vCom - vT) / R_ON;
+    addInjection(getPinKey(comp.id, 'com'), -current);
+    addInjection(getPinKey(comp.id, targetPin), current);
+    return {
+      addedSourceCurrent: 0,
+      result: {
+        id: comp.id,
+        pinVoltages: resPins,
+        current,
+        voltageDrop: Math.abs(vCom - vT),
+        power: 0,
+        brightness: 0,
+        status: 'closed',
+      },
+    };
+  }
+
+  if (comp.type === 'dip_switch_4') {
+    const states = comp.properties.dipStates ?? [false, false, false, false];
+    let totalI = 0;
+    for (let i = 1; i <= 4; i++) {
+      if (states[i - 1]) {
+        const va = resPins[`a${i}`] ?? 0;
+        const vb = resPins[`b${i}`] ?? 0;
+        const ic = (va - vb) / R_ON;
+        addInjection(getPinKey(comp.id, `a${i}`), -ic);
+        addInjection(getPinKey(comp.id, `b${i}`), ic);
+        totalI += Math.abs(ic);
+      }
+    }
+    const anyOn = states.some(Boolean);
+    return {
+      addedSourceCurrent: 0,
+      result: {
+        id: comp.id,
+        pinVoltages: resPins,
+        current: totalI,
+        voltageDrop: 0,
+        power: 0,
+        brightness: anyOn ? 1 : 0,
+        status: anyOn ? 'closed' : 'open',
+      },
+    };
+  }
+
+  const vccPin = def.pins.find((p) => p.id === 'vcc' || p.id === 'v5' || p.label === 'VCC');
+  const gndPin = def.pins.find((p) => p.id === 'gnd' || p.label === 'GND');
   const vDiff =
     vccPin && gndPin ? Math.abs((resPins[vccPin.id] ?? 0) - (resPins[gndPin.id] ?? 0)) : 0;
   const powered = vDiff >= 2.0;
+
+  // Sensor active output injection
+  const sensorSpec = getCatalogSensorOutputSpec(comp);
+  if (sensorSpec) {
+    const iVcc = powered ? vDiff / 500 : 0;
+    if (vccPin && gndPin) {
+      addInjection(getPinKey(comp.id, vccPin.id), -iVcc);
+      addInjection(getPinKey(comp.id, gndPin.id), iVcc);
+    }
+    const isHigh = powered && (resPins[sensorSpec.outPin] ?? 0) >= 2.0;
+    return {
+      addedSourceCurrent: 0,
+      result: {
+        id: comp.id,
+        pinVoltages: resPins,
+        current: iVcc,
+        voltageDrop: vDiff,
+        power: powered ? vDiff * iVcc : 0,
+        brightness: powered ? 1 : 0,
+        status: comp.type === 'pir_sensor' ? (powered ? (isHigh ? 'high' : 'low') : 'off') : powered ? 'on' : 'off',
+        meterValue: powered ? resPins[sensorSpec.outPin] ?? 0 : 0,
+      },
+    };
+  }
 
   return {
     addedSourceCurrent: 0,

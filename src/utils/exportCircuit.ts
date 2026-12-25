@@ -5,6 +5,13 @@ import {
   PALETTE_GROUPS,
 } from '../engine/componentMeta';
 import type { CircuitComponent, CircuitProject } from '../engine/types';
+import {
+  compressCircuitPayload,
+  injectPngMetadata,
+  PNG_META_KEYWORD,
+  QR_MAX_BYTES,
+  renderQrCanvas,
+} from './pngQrCodec';
 
 export interface BomItem {
   index: number;
@@ -274,9 +281,22 @@ export function exportCanvasSvgFile(projectName: string, isDark = false): boolea
   return true;
 }
 
-export async function exportCanvasPngFile(projectName: string, isDark = false): Promise<boolean> {
+export interface ExportPngResult {
+  ok: boolean;
+  qrEmbedded: boolean;
+  qrExceeded: boolean;
+  payloadBytes: number;
+}
+
+export async function exportCanvasPngFile(
+  project: CircuitProject,
+  isDark = false
+): Promise<ExportPngResult> {
   const built = buildExportSvgString(isDark);
-  if (!built) return false;
+  if (!built) {
+    return { ok: false, qrEmbedded: false, qrExceeded: false, payloadBytes: 0 };
+  }
+  const { payload, byteLength, qrSupported } = compressCircuitPayload(project);
   const svgBlob = new Blob([built.svgString], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(svgBlob);
   try {
@@ -286,24 +306,82 @@ export async function exportCanvasPngFile(projectName: string, isDark = false): 
       img.onerror = () => reject(new Error('Không thể render SVG sang PNG'));
       img.src = url;
     });
+
     const scale = 2;
     const canvas = document.createElement('canvas');
     canvas.width = built.width * scale;
     canvas.height = built.height * scale;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return false;
+    if (!ctx) {
+      return { ok: false, qrEmbedded: false, qrExceeded: !qrSupported, payloadBytes: byteLength };
+    }
     ctx.fillStyle = isDark ? '#020617' : '#f8fafc';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.scale(scale, scale);
     ctx.drawImage(img, 0, 0, built.width, built.height);
-    const pngBlob = await new Promise<Blob | null>((resolve) =>
+
+    // Vẽ thẻ QR ở góc dưới bên phải (nếu dữ liệu nén vừa 1 mã QR đơn)
+    let qrEmbedded = false;
+    if (qrSupported && byteLength <= QR_MAX_BYTES) {
+      try {
+        const qrSize = Math.min(180, Math.max(128, Math.round(Math.min(built.width, built.height) * 0.28)));
+        const qrCanvas = await renderQrCanvas(payload, qrSize * scale);
+        const pad = 10;
+        const cardW = qrSize + pad * 2;
+        const cardH = qrSize + pad * 2 + 26;
+        const cardX = built.width - cardW - 14;
+        const cardY = built.height - cardH - 14;
+
+        ctx.save();
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = isDark ? '#334155' : '#cbd5e1';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(cardX, cardY, cardW, cardH, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(qrCanvas, cardX + pad, cardY + pad, qrSize, qrSize);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'center';
+        const rawTitle = (project.project_name || 'mach_dien').slice(0, 20);
+        ctx.fillText(rawTitle, cardX + cardW / 2, cardY + qrSize + pad + 12);
+        ctx.fillStyle = '#64748b';
+        ctx.font = '9px ui-sans-serif, system-ui, sans-serif';
+        ctx.fillText('Mạch Ký · Quét mở lại', cardX + cardW / 2, cardY + qrSize + pad + 23);
+        ctx.restore();
+        qrEmbedded = true;
+      } catch {
+        qrEmbedded = false;
+      }
+    }
+
+    const rawPngBlob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob((b) => resolve(b), 'image/png')
     );
-    if (!pngBlob) return false;
-    triggerDownload(pngBlob, `${safeFileName(projectName)}.png`);
-    return true;
+    if (!rawPngBlob) {
+      return { ok: false, qrEmbedded, qrExceeded: !qrSupported, payloadBytes: byteLength };
+    }
+
+    // Luôn chèn metadata lossless tEXt vào PNG để mở lại được cả với mạch lớn vượt giới hạn 1 QR
+    const pngBytes = new Uint8Array(await rawPngBlob.arrayBuffer());
+    const taggedBytes = injectPngMetadata(pngBytes, PNG_META_KEYWORD, payload);
+    const taggedCopy = new Uint8Array(taggedBytes.byteLength);
+    taggedCopy.set(taggedBytes);
+    const finalBlob = new Blob([taggedCopy.buffer], { type: 'image/png' });
+    triggerDownload(finalBlob, `${safeFileName(project.project_name)}.png`);
+
+    return {
+      ok: true,
+      qrEmbedded,
+      qrExceeded: !qrSupported,
+      payloadBytes: byteLength,
+    };
   } catch {
-    return false;
+    return { ok: false, qrEmbedded: false, qrExceeded: !qrSupported, payloadBytes: byteLength };
   } finally {
     URL.revokeObjectURL(url);
   }

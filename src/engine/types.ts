@@ -65,110 +65,38 @@ export type ComponentType =
   | 'ultrasonic'
   // Tools
   | 'breadboard'
-  | 'breadboard_small'
   | 'breadboard_large'
   | 'multimeter'
   | 'wire_junction'
-  // General (Catalog additions)
+  // General (Catalog additions - pruned)
   | 'capacitor_nonpol'
-  // Input & Sensors (Catalog additions)
+  // Input & Sensors (Catalog additions - pruned)
   | 'slideswitch'
   | 'photodiode'
-  | 'ambient_light_sensor'
   | 'flex_sensor'
   | 'force_sensor'
-  | 'ir_sensor'
-  | 'ultrasonic_3pin'
   | 'pir_sensor'
   | 'soil_moisture_sensor'
   | 'tilt_sensor'
   | 'tmp36'
-  | 'gas_sensor'
-  | 'keypad_4x4'
-  | 'dip_switch_dpst'
   | 'dip_switch_4'
-  | 'dip_switch_6'
-  // Output & Displays (Catalog additions)
+  // Output & Displays (Catalog additions - pruned)
   | 'light_bulb'
   | 'neopixel'
   | 'neopixel_ring_12'
-  | 'neopixel_ring_16'
-  | 'neopixel_ring_24'
-  | 'neopixel_strip_4'
-  | 'neopixel_strip_6'
   | 'neopixel_strip_8'
-  | 'neopixel_strip_10'
-  | 'neopixel_strip_12'
-  | 'neopixel_strip_16'
-  | 'neopixel_strip_20'
-  | 'vibration_motor'
-  | 'motor_dc_encoder'
-  | 'hobby_gearmotor'
-  | 'ir_remote'
-  | 'lcd_16x2_parallel'
-  | 'clock_display_7seg'
-  // Power (Catalog additions)
+  // Power (Catalog additions - pruned)
   | 'battery_1v5'
   | 'battery_coin_3v'
   | 'solar_cell'
-  // Everyday Objects
-  | 'potato_battery'
-  | 'lemon_battery'
-  | 'graphite'
-  | 'pencil'
-  | 'eraser'
-  | 'paperclip'
-  | 'banana'
   // Microcontrollers
-  | 'microbit'
-  | 'microbit_breakout'
   | 'arduino_uno'
-  | 'attiny'
   // Instruments
   | 'power_supply'
-  | 'function_generator'
   | 'oscilloscope'
-  // Integrated Circuits
-  | 'ic_556'
-  | 'opamp_741'
-  | 'ic_lm339'
-  | 'ic_lm393'
   // Power Control
-  | 'nmos_small'
-  | 'pmos_small'
   | 'mosfet_p'
-  | 'tip120'
-  | 'relay_dpdt'
-  | 'reg_3v3'
-  | 'l293d'
-  // Connectors
-  | 'header_8pin'
-  | 'usb_a'
-  // Logic ICs
-  | 'ic_7400'
-  | 'ic_7402'
-  | 'ic_7408'
-  | 'ic_7432'
-  | 'ic_7486'
-  | 'ic_7404'
-  | 'ic_7414'
-  | 'ic_74132'
-  | 'ic_7410'
-  | 'ic_7411'
-  | 'ic_7427'
-  | 'ic_7420'
-  | 'ic_7421'
-  | 'ic_7473'
-  | 'ic_7474'
-  | 'ic_7475'
-  | 'ic_7493'
-  | 'ic_7483'
-  | 'ic_74595'
-  | 'ic_cd4017'
-  | 'ic_cd4511'
-  | 'ic_pcf8574'
-  // Extended CSV hardware catalog (1,065+ deduplicated parts)
-  | `csv_${string}`;
+  | 'reg_3v3';
 
 export type LedColor = 'red' | 'green' | 'blue' | 'yellow';
 
@@ -333,6 +261,20 @@ export interface CircuitComponentProperties {
   matrixPattern?: string;
   /** Custom LED matrix dot color */
   matrixColor?: string;
+  /** Màu tùy chỉnh dạng Hex cho LED, thân/điểm nhấn linh kiện */
+  customColor?: string;
+  /** Ký hiệu linh kiện kiểu mạch in PCB (ví dụ: R1, C1, D1, U1, SW1...) */
+  designator?: string;
+  /** Độ lệch ngang của nhãn ký hiệu so với tâm linh kiện */
+  designatorOffsetX?: number;
+  /** Độ lệch dọc của nhãn ký hiệu so với tâm linh kiện */
+  designatorOffsetY?: number;
+  /** Màu chữ của nhãn ký hiệu PCB */
+  designatorColor?: string;
+  /** Cỡ chữ của nhãn ký hiệu PCB (8..28px) */
+  designatorSize?: number;
+  /** Hiển thị hoặc ẩn nhãn ký hiệu PCB (mặc định true) */
+  designatorVisible?: boolean;
 }
 
 export interface CircuitComponent {
@@ -377,6 +319,18 @@ export interface CanvasText {
   text: string;
   fontSize: number;
   color: string;
+  /** Kiểu phông chữ (mặc định mono) */
+  fontFamily?: 'mono' | 'sans' | 'serif';
+  /** In đậm */
+  bold?: boolean;
+  /** In nghiêng */
+  italic?: boolean;
+  /** Góc xoay theo độ (-180..180) */
+  rotation?: number;
+  /** Màu nền khung chữ (rỗng hoặc 'transparent' để trong suốt) */
+  bgColor?: string;
+  /** Màu viền khung chữ (rỗng hoặc 'transparent' để bỏ viền) */
+  borderColor?: string;
 }
 
 export interface Wire {

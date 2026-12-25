@@ -80,10 +80,10 @@ export const OfflineIndicator: React.FC = () => {
   return (
     <div
       role="status"
-      className="fixed bottom-16 left-3 z-40 inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-sm dark:border-amber-800 dark:bg-amber-950/90 dark:text-amber-200"
+      className="fixed bottom-28 md:bottom-16 left-3 z-40 inline-flex max-w-[calc(100vw-24px)] items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 shadow-sm dark:border-amber-800 dark:bg-amber-950/90 dark:text-amber-200"
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0" />
-      <span>Chế độ ngoại tuyến — Dữ liệu lưu cục bộ</span>
+      <span className="truncate">Ngoại tuyến — Dữ liệu lưu cục bộ</span>
     </div>
   );
 };

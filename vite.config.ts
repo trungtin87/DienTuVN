@@ -82,8 +82,9 @@ export default defineConfig(() => {
             },
           ],
         },
+        // Chỉ bật dev SW khi HMR hoạt động; tránh lỗi registerDevSW gọi import.meta.hot.send khi tắt HMR.
         devOptions: {
-          enabled: true,
+          enabled: process.env.DISABLE_HMR !== 'true',
           type: 'module',
         },
       }),

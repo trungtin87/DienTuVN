@@ -19,7 +19,6 @@ interface Rect {
 function getComponentBodyRect(comp: CircuitComponent, pad = 12): Rect | null {
   if (
     comp.type === 'breadboard' ||
-    comp.type === 'breadboard_small' ||
     comp.type === 'breadboard_large' ||
     comp.type === 'wire_junction'
   ) {
@@ -294,7 +293,12 @@ interface WireRendererProps {
   isWiringMode?: boolean;
   onWireHoverPoint?: (wireId: string, clientX: number, clientY: number) => void;
   onWireHoverLeave?: (wireId: string) => void;
-  onWirePointClick?: (e: React.MouseEvent, wireId: string, clientX: number, clientY: number) => void;
+  onWirePointClick?: (
+    e: React.MouseEvent | React.PointerEvent,
+    wireId: string,
+    clientX: number,
+    clientY: number
+  ) => void;
   onWireDoubleClick?: (e: React.MouseEvent, wireId: string, clientX: number, clientY: number) => void;
   onWaypointPointerDown?: (e: React.PointerEvent, wireId: string, wpIndex: number) => void;
   onWaypointDoubleClick?: (e: React.MouseEvent, wireId: string, wpIndex: number) => void;
@@ -374,12 +378,16 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
   return (
     <g
       className={isWiringMode ? 'cursor-crosshair' : 'cursor-pointer'}
+      onPointerDown={(e) => {
+        if (isWiringMode && e.button === 0 && onWirePointClick) {
+          e.stopPropagation();
+          e.preventDefault();
+          onWirePointClick(e, wire.id, e.clientX, e.clientY);
+        }
+      }}
       onClick={(e) => {
         e.stopPropagation();
-        if (isWiringMode && onWirePointClick) {
-          onWirePointClick(e, wire.id, e.clientX, e.clientY);
-          return;
-        }
+        if (isWiringMode) return;
         onSelect(wire.id);
       }}
       onDoubleClick={(e) => {
