@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
-import { Blocks, Cpu, FileCode2, Maximize2, Minimize2, RotateCcw, X } from 'lucide-react';
+import { Blocks, Cpu, FileCode2, Maximize2, Minimize2, RotateCcw, Workflow, X } from 'lucide-react';
 import {
   ARDUINO_TOOLBOX_CONFIG,
   DEFAULT_BLINK_BLOCKLY_STATE,
@@ -12,6 +12,7 @@ import {
 } from '../../engine/arduinoBlockly';
 import { isProgrammableChip, useCircuitStore } from '../../store/useCircuitStore';
 import { COMPONENT_DEFS } from '../../engine/componentMeta';
+import { PlcWorkspace } from './PlcWorkspace';
 
 const CODE_HEIGHT_KEY = 'mach_ky_code_height_v1';
 const CODE_WIDTH_KEY = 'mach_ky_code_width_v1';
@@ -79,7 +80,7 @@ export const CodeDrawer: React.FC = () => {
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
   const loadingRef = useRef(false);
   const [maximized, setMaximized] = useState(false);
-  const [activeTab, setActiveTab] = useState<'blocks' | 'code'>('blocks');
+  const [activeTab, setActiveTab] = useState<'blocks' | 'code' | 'plc'>('blocks');
   const [autoSyncCode, setAutoSyncCode] = useState(true);
   const [generatedFallbackCode, setGeneratedFallbackCode] = useState<string>(() =>
     generateArduinoCppFromBlockly(DEFAULT_BLINK_BLOCKLY_STATE)
@@ -354,7 +355,7 @@ export const CodeDrawer: React.FC = () => {
     window.addEventListener('pointerup', onUp);
   };
 
-  const handleSwitchTab = (nextTab: 'blocks' | 'code') => {
+  const handleSwitchTab = (nextTab: 'blocks' | 'code' | 'plc') => {
     if (nextTab === 'code' && autoSyncCode && workspaceRef.current) {
       const saved = Blockly.serialization.workspaces.save(workspaceRef.current) as Record<string, unknown>;
       syncCodeFromState(saved);
@@ -459,6 +460,21 @@ export const CodeDrawer: React.FC = () => {
               <FileCode2 className="h-3.5 w-3.5" />
               <span>Arduino</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              data-testid="code-tab-plc"
+              aria-selected={activeTab === 'plc'}
+              onClick={() => handleSwitchTab('plc')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'plc'
+                  ? 'bg-white text-indigo-700 shadow-sm dark:bg-slate-900 dark:text-indigo-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <Workflow className="h-3.5 w-3.5" />
+              <span>PLC</span>
+            </button>
           </div>
 
           {programmableChips.length > 0 ? (
@@ -476,7 +492,11 @@ export const CodeDrawer: React.FC = () => {
             </select>
           ) : (
             <span className="hidden xl:inline text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              8 nhóm khối chuẩn Arduino C++
+              {activeTab === 'plc'
+                ? 'IEC 61131-3 · ST & Ladder'
+                : activeTab === 'code'
+                  ? 'Mã Arduino C++'
+                  : '8 nhóm khối chuẩn Arduino C++'}
             </span>
           )}
           {isSimulating && activeChip && (
@@ -577,6 +597,7 @@ export const CodeDrawer: React.FC = () => {
             className="h-full w-full resize-none bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-100 outline-none"
           />
         )}
+        {activeTab === 'plc' && <PlcWorkspace theme={theme} isCompact={isCompact} />}
       </div>
     </section>
   );

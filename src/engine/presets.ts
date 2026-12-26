@@ -1,5 +1,446 @@
 import { DEFAULT_BLINK_BLOCKLY_STATE } from './blocklyRuntime';
+import { PLC_AUTO_PUMP_VALVE_STATE } from './plcBlockly';
 import type { CircuitProject } from './types';
+
+// Helper tạo khối shadow số cho chương trình Blockly máy tính bỏ túi
+const numBlk = (n: number, id: string) => ({
+  type: 'math_number',
+  id,
+  fields: { NUM: n },
+});
+
+const txtBlk = (t: string, id: string) => ({
+  type: 'text',
+  id,
+  fields: { TEXT: t },
+});
+
+const varGet = (name: string, id: string) => ({
+  type: 'ard_var_get',
+  id,
+  fields: { NAME: name },
+});
+
+const concat = (a: Record<string, unknown>, b: Record<string, unknown>, id: string) => ({
+  type: 'ard_str_concat',
+  id,
+  inputs: { A: { block: a }, B: { block: b } },
+});
+
+/** Chương trình Blockly máy tính bỏ túi 4 phép tính (+ - * /) đọc từ A0, A1, A2 và hiển thị LCD 16x2 */
+export const MCU_CALCULATOR_BLOCKLY_STATE: Record<string, unknown> = {
+  blocks: {
+    languageVersion: 0,
+    blocks: [
+      {
+        type: 'mcu_on_start',
+        id: 'calc_start',
+        x: 36,
+        y: 24,
+        inputs: {
+          BODY: {
+            block: {
+              type: 'mcu_lcd_print',
+              id: 'calc_boot_1',
+              fields: { LINE: '1' },
+              inputs: { TEXT: { shadow: txtBlk('May Tinh Bo Tui', 'calc_boot_t1') } },
+              next: {
+                block: {
+                  type: 'mcu_lcd_print',
+                  id: 'calc_boot_2',
+                  fields: { LINE: '2' },
+                  inputs: { TEXT: { shadow: txtBlk('VR1:A VR2:B VR3', 'calc_boot_t2') } },
+                  next: {
+                    block: {
+                      type: 'mcu_digital_write',
+                      id: 'calc_led_init',
+                      fields: { PIN: 'd2', LEVEL: 'LOW' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      {
+        type: 'mcu_forever',
+        id: 'calc_loop',
+        x: 36,
+        y: 196,
+        inputs: {
+          BODY: {
+            block: {
+              type: 'ard_var_decl',
+              id: 'calc_var_a',
+              fields: { QUAL: '', TYPE: 'int', NAME: 'a' },
+              inputs: {
+                VALUE: {
+                  block: {
+                    type: 'ard_map',
+                    id: 'calc_map_a',
+                    inputs: {
+                      VAL: { block: { type: 'mcu_analog_read', id: 'calc_rd_a0', fields: { PIN: 'A0' } } },
+                      FL: { shadow: numBlk(0, 'ma_fl') },
+                      FH: { shadow: numBlk(1023, 'ma_fh') },
+                      TL: { shadow: numBlk(0, 'ma_tl') },
+                      TH: { shadow: numBlk(99, 'ma_th') },
+                    },
+                  },
+                },
+              },
+              next: {
+                block: {
+                  type: 'ard_var_decl',
+                  id: 'calc_var_b',
+                  fields: { QUAL: '', TYPE: 'int', NAME: 'b' },
+                  inputs: {
+                    VALUE: {
+                      block: {
+                        type: 'ard_map',
+                        id: 'calc_map_b',
+                        inputs: {
+                          VAL: { block: { type: 'mcu_analog_read', id: 'calc_rd_a1', fields: { PIN: 'A1' } } },
+                          FL: { shadow: numBlk(0, 'mb_fl') },
+                          FH: { shadow: numBlk(1023, 'mb_fh') },
+                          TL: { shadow: numBlk(0, 'mb_tl') },
+                          TH: { shadow: numBlk(99, 'mb_th') },
+                        },
+                      },
+                    },
+                  },
+                  next: {
+                    block: {
+                      type: 'ard_var_decl',
+                      id: 'calc_var_op',
+                      fields: { QUAL: '', TYPE: 'int', NAME: 'op' },
+                      inputs: {
+                        VALUE: {
+                          block: {
+                            type: 'ard_map',
+                            id: 'calc_map_op',
+                            inputs: {
+                              VAL: { block: { type: 'mcu_analog_read', id: 'calc_rd_a2', fields: { PIN: 'A2' } } },
+                              FL: { shadow: numBlk(0, 'mo_fl') },
+                              FH: { shadow: numBlk(1023, 'mo_fh') },
+                              TL: { shadow: numBlk(0, 'mo_tl') },
+                              TH: { shadow: numBlk(4, 'mo_th') },
+                            },
+                          },
+                        },
+                      },
+                      next: {
+                        block: {
+                          type: 'controls_if',
+                          id: 'calc_if_add',
+                          extraState: { hasElse: true },
+                          inputs: {
+                            IF0: {
+                              block: {
+                                type: 'logic_compare',
+                                id: 'cmp_add',
+                                fields: { OP: 'LT' },
+                                inputs: {
+                                  A: { block: varGet('op', 'g_op_1') },
+                                  B: { shadow: numBlk(1, 'n_1') },
+                                },
+                              },
+                            },
+                            DO0: {
+                              block: {
+                                type: 'mcu_digital_write',
+                                id: 'err_off_1',
+                                fields: { PIN: 'd2', LEVEL: 'LOW' },
+                                next: {
+                                  block: {
+                                    type: 'mcu_lcd_print',
+                                    id: 'l1_add',
+                                    fields: { LINE: '1' },
+                                    inputs: {
+                                      TEXT: {
+                                        block: concat(
+                                          concat(
+                                            concat(txtBlk('TINH: ', 't_p1'), varGet('a', 'ga1'), 'c1'),
+                                            txtBlk('+', 't_add'),
+                                            'c2'
+                                          ),
+                                          varGet('b', 'gb1'),
+                                          'c3'
+                                        ),
+                                      },
+                                    },
+                                    next: {
+                                      block: {
+                                        type: 'mcu_lcd_print',
+                                        id: 'l2_add',
+                                        fields: { LINE: '2' },
+                                        inputs: {
+                                          TEXT: {
+                                            block: concat(
+                                              txtBlk('= ', 'eq1'),
+                                              {
+                                                type: 'math_arithmetic',
+                                                id: 'm_add',
+                                                fields: { OP: 'ADD' },
+                                                inputs: {
+                                                  A: { block: varGet('a', 'ga1r') },
+                                                  B: { block: varGet('b', 'gb1r') },
+                                                },
+                                              },
+                                              'c4'
+                                            ),
+                                          },
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                            ELSE: {
+                              block: {
+                                type: 'controls_if',
+                                id: 'calc_if_sub',
+                                extraState: { hasElse: true },
+                                inputs: {
+                                  IF0: {
+                                    block: {
+                                      type: 'logic_compare',
+                                      id: 'cmp_sub',
+                                      fields: { OP: 'LT' },
+                                      inputs: {
+                                        A: { block: varGet('op', 'g_op_2') },
+                                        B: { shadow: numBlk(2, 'n_2') },
+                                      },
+                                    },
+                                  },
+                                  DO0: {
+                                    block: {
+                                      type: 'mcu_digital_write',
+                                      id: 'err_off_2',
+                                      fields: { PIN: 'd2', LEVEL: 'LOW' },
+                                      next: {
+                                        block: {
+                                          type: 'mcu_lcd_print',
+                                          id: 'l1_sub',
+                                          fields: { LINE: '1' },
+                                          inputs: {
+                                            TEXT: {
+                                              block: concat(
+                                                concat(
+                                                  concat(txtBlk('TINH: ', 't_p2'), varGet('a', 'ga2'), 'c5'),
+                                                  txtBlk('-', 't_sub'),
+                                                  'c6'
+                                                ),
+                                                varGet('b', 'gb2'),
+                                                'c7'
+                                              ),
+                                            },
+                                          },
+                                          next: {
+                                            block: {
+                                              type: 'mcu_lcd_print',
+                                              id: 'l2_sub',
+                                              fields: { LINE: '2' },
+                                              inputs: {
+                                                TEXT: {
+                                                  block: concat(
+                                                    txtBlk('= ', 'eq2'),
+                                                    {
+                                                      type: 'math_arithmetic',
+                                                      id: 'm_sub',
+                                                      fields: { OP: 'MINUS' },
+                                                      inputs: {
+                                                        A: { block: varGet('a', 'ga2r') },
+                                                        B: { block: varGet('b', 'gb2r') },
+                                                      },
+                                                    },
+                                                    'c8'
+                                                  ),
+                                                },
+                                              },
+                                            },
+                                          },
+                                        },
+                                      },
+                                    },
+                                  },
+                                  ELSE: {
+                                    block: {
+                                      type: 'controls_if',
+                                      id: 'calc_if_mul',
+                                      extraState: { hasElse: true },
+                                      inputs: {
+                                        IF0: {
+                                          block: {
+                                            type: 'logic_compare',
+                                            id: 'cmp_mul',
+                                            fields: { OP: 'LT' },
+                                            inputs: {
+                                              A: { block: varGet('op', 'g_op_3') },
+                                              B: { shadow: numBlk(3, 'n_3') },
+                                            },
+                                          },
+                                        },
+                                        DO0: {
+                                          block: {
+                                            type: 'mcu_digital_write',
+                                            id: 'err_off_3',
+                                            fields: { PIN: 'd2', LEVEL: 'LOW' },
+                                            next: {
+                                              block: {
+                                                type: 'mcu_lcd_print',
+                                                id: 'l1_mul',
+                                                fields: { LINE: '1' },
+                                                inputs: {
+                                                  TEXT: {
+                                                    block: concat(
+                                                      concat(
+                                                        concat(txtBlk('TINH: ', 't_p3'), varGet('a', 'ga3'), 'c9'),
+                                                        txtBlk('x', 't_mul'),
+                                                        'c10'
+                                                      ),
+                                                      varGet('b', 'gb3'),
+                                                      'c11'
+                                                    ),
+                                                  },
+                                                },
+                                                next: {
+                                                  block: {
+                                                    type: 'mcu_lcd_print',
+                                                    id: 'l2_mul',
+                                                    fields: { LINE: '2' },
+                                                    inputs: {
+                                                      TEXT: {
+                                                        block: concat(
+                                                          txtBlk('= ', 'eq3'),
+                                                          {
+                                                            type: 'math_arithmetic',
+                                                            id: 'm_mul',
+                                                            fields: { OP: 'MULTIPLY' },
+                                                            inputs: {
+                                                              A: { block: varGet('a', 'ga3r') },
+                                                              B: { block: varGet('b', 'gb3r') },
+                                                            },
+                                                          },
+                                                          'c12'
+                                                        ),
+                                                      },
+                                                    },
+                                                  },
+                                                },
+                                              },
+                                            },
+                                          },
+                                        },
+                                        ELSE: {
+                                          block: {
+                                            type: 'mcu_lcd_print',
+                                            id: 'l1_div',
+                                            fields: { LINE: '1' },
+                                            inputs: {
+                                              TEXT: {
+                                                block: concat(
+                                                  concat(
+                                                    concat(txtBlk('TINH: ', 't_p4'), varGet('a', 'ga4'), 'c13'),
+                                                    txtBlk('/', 't_div'),
+                                                    'c14'
+                                                  ),
+                                                  varGet('b', 'gb4'),
+                                                  'c15'
+                                                ),
+                                              },
+                                            },
+                                            next: {
+                                              block: {
+                                                type: 'controls_if',
+                                                id: 'calc_if_div0',
+                                                extraState: { hasElse: true },
+                                                inputs: {
+                                                  IF0: {
+                                                    block: {
+                                                      type: 'logic_compare',
+                                                      id: 'cmp_div0',
+                                                      fields: { OP: 'EQ' },
+                                                      inputs: {
+                                                        A: { block: varGet('b', 'gb_chk') },
+                                                        B: { shadow: numBlk(0, 'n_0') },
+                                                      },
+                                                    },
+                                                  },
+                                                  DO0: {
+                                                    block: {
+                                                      type: 'mcu_digital_write',
+                                                      id: 'err_on_div0',
+                                                      fields: { PIN: 'd2', LEVEL: 'HIGH' },
+                                                      next: {
+                                                        block: {
+                                                          type: 'mcu_lcd_print',
+                                                          id: 'l2_div0',
+                                                          fields: { LINE: '2' },
+                                                          inputs: {
+                                                            TEXT: { shadow: txtBlk('= Loi chia 0!', 't_err0') },
+                                                          },
+                                                        },
+                                                      },
+                                                    },
+                                                  },
+                                                  ELSE: {
+                                                    block: {
+                                                      type: 'mcu_digital_write',
+                                                      id: 'err_off_div',
+                                                      fields: { PIN: 'd2', LEVEL: 'LOW' },
+                                                      next: {
+                                                        block: {
+                                                          type: 'mcu_lcd_print',
+                                                          id: 'l2_div',
+                                                          fields: { LINE: '2' },
+                                                          inputs: {
+                                                            TEXT: {
+                                                              block: concat(
+                                                                txtBlk('= ', 'eq4'),
+                                                                {
+                                                                  type: 'math_arithmetic',
+                                                                  id: 'm_div',
+                                                                  fields: { OP: 'DIVIDE' },
+                                                                  inputs: {
+                                                                    A: { block: varGet('a', 'ga4r') },
+                                                                    B: { block: varGet('b', 'gb4r') },
+                                                                  },
+                                                                },
+                                                                'c16'
+                                                              ),
+                                                            },
+                                                          },
+                                                        },
+                                                      },
+                                                    },
+                                                  },
+                                                },
+                                              },
+                                            },
+                                          },
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    ],
+  },
+};
 
 export interface PresetDefinition {
   id: string;
@@ -779,6 +1220,328 @@ export const CIRCUIT_PRESETS: PresetDefinition[] = [
         { id: 'wr4', from: { componentId: 'mdc_1', pin: 'neg' }, to: { componentId: 'bat_rx', pin: 'neg' }, color: '#334155' },
       ],
       blocklyState: null,
+    },
+  },
+  {
+    id: 'plc_hydraulic_mech_combo',
+    name: 'Tổng hợp PLC + Bơm nước, Van péc & Truyền động cơ khí',
+    description: 'Trọn bộ 3 đợt: động cơ bơm 220V cấp bồn 1000L qua ống HDPE/PVC tới van điện từ & péc tưới, kéo puly–bánh răng–quạt gió kèm chương trình PLC TON',
+    project: {
+      project_name: 'mach_plc_bom_tuoi_va_co_khi',
+      version: '1.0',
+      components: [
+        // Nguồn & động lực bơm 1 pha
+        {
+          id: 'ac1_1',
+          type: 'ac_source_1p',
+          x: 120,
+          y: 180,
+          rotation: 0,
+          properties: { voltage: 220, frequency: 50, label: 'AC 220V' },
+        },
+        {
+          id: 'cb1_1',
+          type: 'cb_1p',
+          x: 340,
+          y: 180,
+          rotation: 0,
+          properties: { closed: true, tripCurrent: 16, tripped: false, label: 'CB 16A' },
+        },
+        {
+          id: 'm1p_pump',
+          type: 'motor_1p',
+          x: 340,
+          y: 340,
+          rotation: 0,
+          properties: {
+            ratedPower: 750,
+            motorHead: 'pump',
+            mechDiameterMm: 60,
+            label: 'Bơm M1 (%QX0.0)',
+          },
+        },
+        // Thủy lực: bồn chứa, nguồn 24V, công tắc điều khiển van, van điện từ, péc tưới
+        {
+          id: 'tk_1',
+          type: 'water_tank',
+          x: 620,
+          y: 220,
+          rotation: 0,
+          properties: {
+            tankVolumeLiters: 1000,
+            tankElevationM: 4,
+            waterLevelPct: 75,
+            label: 'Bồn 1000L',
+          },
+        },
+        {
+          id: 'psu_24',
+          type: 'power_supply',
+          x: 840,
+          y: 60,
+          rotation: 0,
+          properties: { voltage: 24, label: 'Nguồn PLC 24V' },
+        },
+        {
+          id: 'sw_vlv',
+          type: 'switch',
+          x: 740,
+          y: 140,
+          rotation: 0,
+          properties: { closed: true, label: 'Van (%QX0.1)' },
+        },
+        {
+          id: 'sv_1',
+          type: 'solenoid_valve',
+          x: 860,
+          y: 240,
+          rotation: 0,
+          properties: {
+            coilVoltage: 24,
+            valveOrificeMm: 18,
+            maxPressureBar: 10,
+            label: 'Van ĐT 24V',
+          },
+        },
+        {
+          id: 'pr_1',
+          type: 'sprinkler_valve',
+          x: 1060,
+          y: 236,
+          rotation: 0,
+          properties: {
+            valveOpenPct: 100,
+            nozzleOrificeMm: 3,
+            nozzleCount: 4,
+            maxPressureBar: 6,
+            label: 'Péc tưới x4',
+          },
+        },
+        // Cơ khí: puly -> bánh răng -> cánh quạt làm mát
+        {
+          id: 'mr_pulley',
+          type: 'mech_rotor',
+          x: 240,
+          y: 520,
+          rotation: 0,
+          properties: {
+            mechKind: 'pulley',
+            mechDiameterMm: 120,
+            mechLoadNm: 0.4,
+            label: 'Puly Ø120',
+          },
+        },
+        {
+          id: 'mr_gear',
+          type: 'mech_rotor',
+          x: 480,
+          y: 520,
+          rotation: 0,
+          properties: {
+            mechKind: 'gear',
+            mechTeeth: 24,
+            mechDiameterMm: 80,
+            mechLoadNm: 0.3,
+            label: 'B.Răng Z24',
+          },
+        },
+        {
+          id: 'mr_fan',
+          type: 'mech_rotor',
+          x: 720,
+          y: 520,
+          rotation: 0,
+          properties: {
+            mechKind: 'fan',
+            mechDiameterMm: 160,
+            mechLoadNm: 0.4,
+            label: 'Quạt gió',
+          },
+        },
+      ],
+      wires: [
+        // Mạch điện AC 220V cấp bơm
+        { id: 'we1', from: { componentId: 'ac1_1', pin: 'l' }, to: { componentId: 'cb1_1', pin: 'l_in' }, color: '#ef4444' },
+        { id: 'we2', from: { componentId: 'ac1_1', pin: 'n' }, to: { componentId: 'cb1_1', pin: 'n_in' }, color: '#334155' },
+        { id: 'we3', from: { componentId: 'cb1_1', pin: 'l_out' }, to: { componentId: 'm1p_pump', pin: 'l' }, color: '#ef4444' },
+        { id: 'we4', from: { componentId: 'cb1_1', pin: 'n_out' }, to: { componentId: 'm1p_pump', pin: 'n' }, color: '#334155' },
+        // Mạch điều khiển 24V DC mở van điện từ
+        { id: 'wc1', from: { componentId: 'psu_24', pin: 'pos' }, to: { componentId: 'sw_vlv', pin: 'p1' }, color: '#f97316' },
+        { id: 'wc2', from: { componentId: 'sw_vlv', pin: 'p2' }, to: { componentId: 'sv_1', pin: 'a1' }, color: '#f97316' },
+        { id: 'wc3', from: { componentId: 'psu_24', pin: 'neg' }, to: { componentId: 'sv_1', pin: 'a2' }, color: '#334155' },
+        // Đường ống nước (cách ly hoàn toàn với điện)
+        {
+          id: 'wp1',
+          kind: 'pipe',
+          pipeMaterial: 'hdpe',
+          pipeDiameterMm: 32,
+          pipeWallMm: 3.0,
+          from: { componentId: 'm1p_pump', pin: 'p_out' },
+          to: { componentId: 'tk_1', pin: 'in' },
+          color: '#0284c7',
+        },
+        {
+          id: 'wp2',
+          kind: 'pipe',
+          pipeMaterial: 'pvc',
+          pipeDiameterMm: 25,
+          pipeWallMm: 2.3,
+          from: { componentId: 'tk_1', pin: 'out' },
+          to: { componentId: 'sv_1', pin: 'in' },
+          color: '#0ea5e9',
+        },
+        {
+          id: 'wp3',
+          kind: 'pipe',
+          pipeMaterial: 'pvc',
+          pipeDiameterMm: 25,
+          pipeWallMm: 2.3,
+          from: { componentId: 'sv_1', pin: 'out' },
+          to: { componentId: 'pr_1', pin: 'in' },
+          color: '#06b6d4',
+        },
+        // Truyền động cơ khí từ trục bơm
+        {
+          id: 'wm1',
+          kind: 'belt',
+          beltType: 'belt',
+          beltCrossed: false,
+          from: { componentId: 'm1p_pump', pin: 'mech' },
+          to: { componentId: 'mr_pulley', pin: 'mech' },
+          color: '#d97706',
+        },
+        {
+          id: 'wm2',
+          kind: 'belt',
+          beltType: 'gear_mesh',
+          from: { componentId: 'mr_pulley', pin: 'mech_out' },
+          to: { componentId: 'mr_gear', pin: 'mech' },
+          color: '#b45309',
+        },
+        {
+          id: 'wm3',
+          kind: 'belt',
+          beltType: 'shaft_link',
+          from: { componentId: 'mr_gear', pin: 'mech_out' },
+          to: { componentId: 'mr_fan', pin: 'mech' },
+          color: '#64748b',
+        },
+      ],
+      blocklyState: null,
+      plcBlocklyState: PLC_AUTO_PUMP_VALVE_STATE,
+    },
+  },
+  {
+    id: 'mcu_pocket_calculator_lcd',
+    name: 'MCU Máy tính bỏ túi (LCD 16x2 + Cộng/Trừ/Nhân/Chia)',
+    description: 'Dùng Arduino Uno R3, LCD 16x2 và 3 biến trở VR1 (Số A), VR2 (Số B), VR3 (Phép + − × ÷); tự báo LED đỏ nếu chia cho 0',
+    project: {
+      project_name: 'mach_mcu_may_tinh_bo_tui_lcd',
+      version: '1.0',
+      components: [
+        {
+          id: 'vr_a',
+          type: 'potentiometer',
+          x: 160,
+          y: 120,
+          rotation: 270,
+          properties: { resistance: 10000, position: 0.42, label: 'Số A (0–99)' },
+        },
+        {
+          id: 'vr_b',
+          type: 'potentiometer',
+          x: 160,
+          y: 280,
+          rotation: 270,
+          properties: { resistance: 10000, position: 0.18, label: 'Số B (0–99)' },
+        },
+        {
+          id: 'vr_op',
+          type: 'potentiometer',
+          x: 160,
+          y: 440,
+          rotation: 270,
+          properties: { resistance: 10000, position: 0.1, label: 'Phép + - × ÷' },
+        },
+        {
+          id: 'uno_1',
+          type: 'arduino_uno',
+          x: 460,
+          y: 280,
+          rotation: 0,
+          properties: { label: 'Uno R3' },
+        },
+        {
+          id: 'lcd_1',
+          type: 'lcd_16x2',
+          x: 820,
+          y: 180,
+          rotation: 0,
+          properties: { label: 'LCD 16x2' },
+        },
+        {
+          id: 'res_err',
+          type: 'resistor',
+          x: 700,
+          y: 380,
+          rotation: 0,
+          properties: { resistance: 330, label: 'R1 330Ω' },
+        },
+        {
+          id: 'led_err',
+          type: 'led',
+          x: 860,
+          y: 380,
+          rotation: 90,
+          properties: { color: 'red', forwardVoltage: 2.0, maxCurrent: 0.03, label: 'Lỗi ÷0' },
+        },
+      ],
+      wires: [
+        // Cấp nguồn 5V / GND cho 3 biến trở (p1 = GND, p2 = 5V để xoay phải tăng giá trị)
+        { id: 'wa1', from: { componentId: 'uno_1', pin: 'gnd' }, to: { componentId: 'vr_a', pin: 'p1' }, color: '#334155' },
+        { id: 'wa2', from: { componentId: 'uno_1', pin: 'v5' }, to: { componentId: 'vr_a', pin: 'p2' }, color: '#ef4444' },
+        { id: 'wa3', from: { componentId: 'vr_a', pin: 'wiper' }, to: { componentId: 'uno_1', pin: 'a0' }, color: '#f97316' },
+
+        { id: 'wb1', from: { componentId: 'uno_1', pin: 'gnd' }, to: { componentId: 'vr_b', pin: 'p1' }, color: '#334155' },
+        { id: 'wb2', from: { componentId: 'uno_1', pin: 'v5' }, to: { componentId: 'vr_b', pin: 'p2' }, color: '#ef4444' },
+        { id: 'wb3', from: { componentId: 'vr_b', pin: 'wiper' }, to: { componentId: 'uno_1', pin: 'a1' }, color: '#eab308' },
+
+        { id: 'wo1', from: { componentId: 'uno_1', pin: 'gnd' }, to: { componentId: 'vr_op', pin: 'p1' }, color: '#334155' },
+        { id: 'wo2', from: { componentId: 'uno_1', pin: 'v5' }, to: { componentId: 'vr_op', pin: 'p2' }, color: '#ef4444' },
+        { id: 'wo3', from: { componentId: 'vr_op', pin: 'wiper' }, to: { componentId: 'uno_1', pin: 'a2' }, color: '#10b981' },
+
+        // LCD 16x2 I2C (đi dây vòng dưới thân LCD cho gọn mắt)
+        { id: 'wl1', from: { componentId: 'uno_1', pin: 'v5' }, to: { componentId: 'lcd_1', pin: 'vcc' }, color: '#ef4444' },
+        { id: 'wl2', from: { componentId: 'uno_1', pin: 'gnd' }, to: { componentId: 'lcd_1', pin: 'gnd' }, color: '#334155' },
+        {
+          id: 'wl3',
+          from: { componentId: 'uno_1', pin: 'd4' },
+          to: { componentId: 'lcd_1', pin: 'sda' },
+          color: '#0284c7',
+          waypoints: [
+            { x: 640, y: 260 },
+            { x: 960, y: 260 },
+            { x: 960, y: 160 },
+          ],
+        },
+        {
+          id: 'wl4',
+          from: { componentId: 'uno_1', pin: 'd5' },
+          to: { componentId: 'lcd_1', pin: 'scl' },
+          color: '#10b981',
+          waypoints: [
+            { x: 640, y: 280 },
+            { x: 980, y: 280 },
+            { x: 980, y: 200 },
+          ],
+        },
+
+        // Đèn LED đỏ báo lỗi chia cho 0 (chân D2)
+        { id: 'we1', from: { componentId: 'uno_1', pin: 'd2' }, to: { componentId: 'res_err', pin: 'p1' }, color: '#f97316' },
+        { id: 'we2', from: { componentId: 'res_err', pin: 'p2' }, to: { componentId: 'led_err', pin: 'anode' }, color: '#ef4444' },
+        { id: 'we3', from: { componentId: 'led_err', pin: 'cathode' }, to: { componentId: 'uno_1', pin: 'gnd' }, color: '#334155' },
+      ],
+      blocklyState: MCU_CALCULATOR_BLOCKLY_STATE,
     },
   },
 ];

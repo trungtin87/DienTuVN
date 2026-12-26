@@ -1,9 +1,60 @@
 import type {
   CircuitComponent,
   MotorPoles,
+  SpeakerBand,
   ThermalState,
   WireGauge,
 } from './types';
+
+export const AMBIENT_TEMP_C = 25;
+
+export interface SpeakerBandSpec {
+  id: SpeakerBand;
+  label: string;
+  shortLabel: string;
+  centerFreqHz: number;
+  filterType: 'lowpass' | 'bandpass' | 'highpass';
+  filterFreqHz: number;
+  q: number;
+  waveform: OscillatorType;
+  accentColor: string;
+}
+
+export const SPEAKER_BAND_SPECS: Record<SpeakerBand, SpeakerBandSpec> = {
+  bass: {
+    id: 'bass',
+    label: 'Bass (Trầm)',
+    shortLabel: 'BASS',
+    centerFreqHz: 95,
+    filterType: 'lowpass',
+    filterFreqHz: 220,
+    q: 1.5,
+    waveform: 'triangle',
+    accentColor: '#0284c7',
+  },
+  mid: {
+    id: 'mid',
+    label: 'Mid (Trung)',
+    shortLabel: 'MID',
+    centerFreqHz: 850,
+    filterType: 'bandpass',
+    filterFreqHz: 900,
+    q: 1.3,
+    waveform: 'sawtooth',
+    accentColor: '#10b981',
+  },
+  treble: {
+    id: 'treble',
+    label: 'Treble (Cao)',
+    shortLabel: 'TREB',
+    centerFreqHz: 4200,
+    filterType: 'highpass',
+    filterFreqHz: 2500,
+    q: 1.0,
+    waveform: 'sine',
+    accentColor: '#f59e0b',
+  },
+};
 
 export const WIRE_GAUGE_OPTIONS: WireGauge[] = [
   0.25, 0.5, 0.75, 1.0, 1.5, 2.5, 4.0, 6.0,
@@ -259,6 +310,8 @@ export function getDefaultRatedPower(comp: CircuitComponent): number | null {
       return custom ?? 15;
     case 'reg_78xx':
       return custom ?? 15;
+    case 'speaker':
+      return custom ?? 10;
     case 'ssr':
       return custom ?? 2200;
     case 'cb_1p':
@@ -436,3 +489,108 @@ export function evaluateComponentThermal(
     thermalState: 'normal',
   };
 }
+
+export interface ThermalModelParams {
+  /** Nhiệt trở °C/W ước lượng */
+  rThCPerW: number;
+  /** Hằng số thời gian tăng nhiệt τ (giây) để phản hồi mượt trong mô phỏng */
+  tauSec: number;
+}
+
+export function getComponentThermalParams(type: CircuitComponent['type']): ThermalModelParams {
+  switch (type) {
+    case 'resistor':
+      return { rThCPerW: 160, tauSec: 1.4 };
+    case 'ntc':
+      return { rThCPerW: 120, tauSec: 1.8 };
+    case 'led':
+    case 'led_rgb':
+      return { rThCPerW: 220, tauSec: 1.2 };
+    case 'diode':
+    case 'diode_zener':
+    case 'diode_schottky':
+    case 'bridge_rectifier':
+      return { rThCPerW: 85, tauSec: 1.6 };
+    case 'npn':
+    case 'pnp':
+    case 'mosfet_n':
+    case 'mosfet_p':
+    case 'scr':
+    case 'triac':
+      return { rThCPerW: 48, tauSec: 1.6 };
+    case 'reg_78xx':
+    case 'reg_3v3':
+      return { rThCPerW: 14, tauSec: 2.2 };
+    case 'speaker':
+    case 'buzzer':
+      return { rThCPerW: 8, tauSec: 2.0 };
+    case 'motor_dc':
+    case 'motor_1p':
+    case 'motor_3p':
+    case 'transformer':
+    case 'ac_lamp':
+      return { rThCPerW: 0.9, tauSec: 2.8 };
+    default:
+      return { rThCPerW: 30, tauSec: 2.0 };
+  }
+}
+
+/** Tính nhiệt độ xác lập của linh kiện dựa trên công suất tiêu tán thực tế */
+export function computeComponentSteadyTemp(
+  comp: CircuitComponent,
+  actualPowerW: number,
+  ambientC = AMBIENT_TEMP_C
+): number {
+  const baseAmbient = comp.type === 'ntc' ? (comp.properties.temperatureC ?? ambientC) : ambientC;
+  const params = getComponentThermalParams(comp.type);
+  const ratedLimit = getDefaultRatedPower(comp);
+  const absP = Math.max(0, Number.isFinite(actualPowerW) ? actualPowerW : 0);
+
+  let deltaT = 0;
+  if (ratedLimit && ratedLimit > 0) {
+    // Chuẩn hóa theo tỷ lệ tải công suất để cả linh kiện 0.25W lẫn 750W đều có dải nhiệt thực tế
+    const ratio = absP / ratedLimit;
+    deltaT = ratio <= 1 ? ratio * 55 : 55 + Math.min(180, (ratio - 1) * 95);
+  } else {
+    deltaT = Math.min(180, absP * params.rThCPerW);
+  }
+
+  return Math.max(-20, Math.min(260, Math.round((baseAmbient + deltaT) * 10) / 10));
+}
+
+/** Tính nhiệt độ xác lập của dây dẫn theo dòng điện và tiết diện */
+export function computeWireSteadyTemp(
+  currentA: number,
+  gaugeMm2?: number,
+  ambientC = AMBIENT_TEMP_C
+): number {
+  const ampacity = getWireAmpacity(gaugeMm2);
+  const ratio = ampacity > 0 ? Math.abs(currentA) / ampacity : 0;
+  const deltaT = Math.min(165, ratio * ratio * 48);
+  return Math.max(ambientC, Math.min(220, Math.round((ambientC + deltaT) * 10) / 10));
+}
+
+/** Bước tích phân nhiệt độ bậc 1: T(t+dt) = T(t) + (T_target - T(t)) * (1 - exp(-dt/tau)) */
+export function stepTemperatureC(
+  currentTempC: number,
+  targetTempC: number,
+  dt: number,
+  tauSec: number
+): number {
+  if (!Number.isFinite(dt) || dt <= 0 || !Number.isFinite(tauSec) || tauSec <= 0) {
+    return targetTempC;
+  }
+  const alpha = 1 - Math.exp(-dt / tauSec);
+  const next = currentTempC + (targetTempC - currentTempC) * alpha;
+  return Math.round(next * 10) / 10;
+}
+
+/** Ánh xạ nhiệt độ (°C) sang màu hiển thị trực quan cho lớp nhiệt độ */
+export function getTemperatureColor(tempC: number): string {
+  if (tempC >= 95) return '#dc2626';
+  if (tempC >= 70) return '#ea580c';
+  if (tempC >= 48) return '#d97706';
+  if (tempC >= 34) return '#0d9488';
+  return '#0284c7';
+}
+

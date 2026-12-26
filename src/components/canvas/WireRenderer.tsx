@@ -355,18 +355,31 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
     d = buildOrthogonalPath(p1, p2, avoidRects);
   }
 
-  const isBurned = Boolean(wire.burned);
+  const isPipe = wire.kind === 'pipe';
+  const isBelt = wire.kind === 'belt';
+  const isPipeBurst = isPipe && isSimulating && Boolean(simResult?.pipeBurst);
+  const isBurned = !isPipe && !isBelt && Boolean(wire.burned);
   const isActive = isSimulating && !isBurned && simResult?.active;
   const current = simResult?.current ?? 0;
-  const thermal = isSimulating
+  const thermal = !isPipe && !isBelt && isSimulating
     ? evaluateWireThermal(isBurned ? 0 : current, wire.gaugeMm2, isBurned)
     : evaluateWireThermal(0, wire.gaugeMm2, isBurned);
-  const displayStroke = thermal.colorOverride ?? wire.color;
-  const isHot = isSimulating && !isBurned && (thermal.thermalState === 'warm' || thermal.thermalState === 'overheated');
+  const isOverheated = !isPipe && !isBelt && isSimulating && !isBurned && thermal.thermalState === 'overheated';
+  const displayStroke = isBurned || isPipeBurst ? '#dc2626' : (thermal.colorOverride ?? wire.color);
+  const isHot = !isPipe && !isBelt && isSimulating && !isBurned && (thermal.thermalState === 'warm' || thermal.thermalState === 'overheated');
+  const isFaultWire = isBurned || isOverheated || isPipeBurst;
 
-  // Speed proportional to current magnitude (faster = higher current)
-  const durationSec = Math.max(0.28, Math.min(1.6, 0.018 / Math.max(0.005, Math.abs(current))));
-  const reverse = current < 0;
+  const pipeStrokeW = isPipe
+    ? Math.max(6, Math.min(13, (wire.pipeDiameterMm ?? 25) * 0.24))
+    : 0;
+
+  // Speed proportional to current magnitude, pipe flow rate, or mechanical RPM
+  const durationSec = isPipe
+    ? Math.max(0.35, Math.min(1.6, 1200 / Math.max(100, simResult?.flowRateLph ?? 200)))
+    : isBelt
+      ? Math.max(0.25, Math.min(1.8, 900 / Math.max(80, simResult?.mechRpm ?? 300)))
+      : Math.max(0.28, Math.min(1.6, 0.018 / Math.max(0.005, Math.abs(current))));
+  const reverse = isBelt ? Boolean(simResult?.mechReversed) : !isPipe && current < 0;
 
   // Midpoint anchors for quick click-and-drag bend insertion when selected
   const handleAnchors: Point[] = [
@@ -378,6 +391,8 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
   return (
     <g
       className={isWiringMode ? 'cursor-crosshair' : 'cursor-pointer'}
+      data-wire-id={wire.id}
+      data-wire-fault={isFaultWire ? (isBurned ? 'burned' : 'overheated') : undefined}
       onPointerDown={(e) => {
         if (isWiringMode && e.button === 0 && onWirePointClick) {
           e.stopPropagation();
@@ -408,17 +423,17 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
       {/* Generous invisible hit area for easy selection & wire-tapping */}
       <path d={d} fill="none" stroke="transparent" strokeWidth={16} strokeLinecap="round" strokeLinejoin="round" />
 
-      {/* Warm/Overheat thermal glow halo */}
-      {isHot && (
+      {/* Warm/Overheat/Burned fault halo (nhấp nháy đỏ khi quá dòng hoặc cháy đứt) */}
+      {(isFaultWire || isHot) && (
         <path
           d={d}
           fill="none"
-          stroke={thermal.thermalState === 'overheated' ? '#ef4444' : '#f97316'}
-          strokeWidth={10}
-          strokeOpacity={thermal.thermalState === 'overheated' ? 0.38 : 0.25}
+          stroke={isFaultWire ? '#ef4444' : '#f97316'}
+          strokeWidth={isFaultWire ? 11 : 10}
+          strokeOpacity={isFaultWire ? 0.52 : 0.25}
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="wire-heat-pulse pointer-events-none"
+          className={`${isFaultWire ? 'wire-fault-blink' : 'wire-heat-pulse'} pointer-events-none`}
         />
       )}
 
@@ -435,19 +450,92 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
         />
       )}
 
-      {/* Main wire */}
-      <path
-        d={d}
-        fill="none"
-        stroke={displayStroke}
-        strokeWidth={isSelected ? 4 : wire.gaugeMm2 && wire.gaugeMm2 >= 2.5 ? 3.8 : wire.gaugeMm2 && wire.gaugeMm2 <= 0.5 ? 2.4 : 3}
-        strokeDasharray={isBurned ? '6 6' : undefined}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className={`transition-[stroke-width,stroke] ${
-          !isBurned && !thermal.colorOverride && wire.color === '#334155' ? 'dark:stroke-slate-400' : ''
-        }`}
-      />
+      {/* Main wire or cylindrical hydraulic pipe */}
+      {isPipe ? (
+        <>
+          <path
+            d={d}
+            fill="none"
+            stroke={displayStroke}
+            strokeWidth={pipeStrokeW + (isSelected ? 2 : 0)}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={isPipeBurst ? 'wire-fault-blink' : undefined}
+          />
+          <path
+            d={d}
+            fill="none"
+            stroke="#e0f2fe"
+            strokeWidth={Math.max(2, pipeStrokeW - 4)}
+            strokeOpacity={0.55}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="pointer-events-none"
+          />
+          {isSimulating && (simResult?.flowRateLph ?? 0) > 1 && (
+            <path
+              d={d}
+              fill="none"
+              stroke="#38bdf8"
+              strokeWidth={Math.max(2.2, pipeStrokeW - 4.5)}
+              strokeDasharray="6 10"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="pointer-events-none wire-flow-fwd"
+              style={{ animationDuration: `${durationSec.toFixed(2)}s` }}
+            />
+          )}
+        </>
+      ) : isBelt ? (
+        <>
+          <path
+            d={d}
+            fill="none"
+            stroke={wire.beltType === 'shaft_link' ? '#475569' : wire.beltType === 'chain' ? '#78350f' : wire.beltType === 'gear_mesh' ? '#b45309' : '#1e293b'}
+            strokeWidth={wire.beltType === 'shaft_link' ? (isSelected ? 10 : 8) : (isSelected ? 8 : 6)}
+            strokeDasharray={wire.beltType === 'gear_mesh' ? '4 5' : undefined}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d={d}
+            fill="none"
+            stroke={wire.beltType === 'shaft_link' ? '#cbd5e1' : '#fbbf24'}
+            strokeWidth={wire.beltType === 'shaft_link' ? 2.8 : wire.beltType === 'chain' ? 2.4 : 2.0}
+            strokeDasharray={wire.beltType === 'shaft_link' ? undefined : wire.beltType === 'chain' ? '3 5' : '6 8'}
+            strokeOpacity={wire.beltType === 'shaft_link' ? 0.85 : 0.9}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={
+              isSimulating && (simResult?.mechRpm ?? 0) > 5 && wire.beltType !== 'shaft_link'
+                ? reverse
+                  ? 'pointer-events-none wire-flow-rev'
+                  : 'pointer-events-none wire-flow-fwd'
+                : 'pointer-events-none'
+            }
+            style={
+              isSimulating && (simResult?.mechRpm ?? 0) > 5
+                ? { animationDuration: `${durationSec.toFixed(2)}s` }
+                : undefined
+            }
+          />
+        </>
+      ) : (
+        <path
+          d={d}
+          fill="none"
+          stroke={displayStroke}
+          strokeWidth={isSelected || isFaultWire ? 4 : wire.gaugeMm2 && wire.gaugeMm2 >= 2.5 ? 3.8 : wire.gaugeMm2 && wire.gaugeMm2 <= 0.5 ? 2.4 : 3}
+          strokeDasharray={isBurned ? '6 6' : undefined}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={`transition-[stroke-width,stroke] ${
+            isBurned ? 'wire-fault-blink' : ''
+          } ${
+            !isBurned && !thermal.colorOverride && wire.color === '#334155' ? 'dark:stroke-slate-400' : ''
+          }`}
+        />
+      )}
 
       {/* Interactive invisible orthogonal segment drag handles */}
       {!isWiringMode &&

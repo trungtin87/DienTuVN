@@ -16,11 +16,16 @@ import {
 import { buildCircuitGraph, type CircuitGraph } from './graph';
 import {
   computeActualMotorRpm,
+  computeComponentSteadyTemp,
   computeMotorSpecs,
+  computeWireSteadyTemp,
   evaluateComponentThermal,
   evaluateWireThermal,
   getNtcResistance,
+  SPEAKER_BAND_SPECS,
 } from './physics';
+import { solveHydraulics } from './hydraulics';
+import { solveMechanics } from './mechanics';
 import type {
   CircuitComponent,
   ComponentSimulationResult,
@@ -87,6 +92,8 @@ export interface SolveOptions {
   timerActiveIds?: Record<string, boolean>;
   /** NE555 IDs currently in HIGH square-wave phase */
   oscPhaseHighIds?: Record<string, boolean>;
+  /** Current water tank fill percentages (0..100) keyed by tank component ID */
+  tankLevels?: Record<string, number>;
 }
 
 /**
@@ -294,7 +301,8 @@ function solveFixedTopology(
   triacGateStates: Record<string, boolean>,
   regOutVoltages: Record<string, number>,
   oscPhaseHighIds: Record<string, boolean>,
-  timerActiveIds: Record<string, boolean>
+  timerActiveIds: Record<string, boolean>,
+  regEffectiveR: Record<string, number> = {}
 ): SolvedTopology | null {
   const ground = graph.groundNode;
   if (graph.nodeCount <= 0 || ground < 0) {
@@ -348,6 +356,8 @@ function solveFixedTopology(
 
   const pushVs = (entry: Omit<VsEntry, 'varIdx'>) => {
     if (entry.nPos === undefined || entry.nNeg === undefined) return;
+    // Ngăn nguồn áp nội bộ của IC tự ngắn mạch trên cùng 1 nút (ví dụ 5V / 0.1Ω = 50.00A giả)
+    if (entry.nPos === entry.nNeg && entry.kind !== 'battery') return;
     voltageSources.push({ ...entry, varIdx: nextVar++ });
   };
 
@@ -467,13 +477,14 @@ function solveFixedTopology(
       const vOut = regOutVoltages[comp.id] ?? 0;
       const nOut = graph.pinToNode[getPinKey(comp.id, 'out')];
       const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
-      if (vOut > 0.1 && nOut !== undefined && nGnd !== undefined) {
+      // Không cấp nguồn ảo nếu chân OUT và GND đã bị chập trực tiếp vào cùng một nút
+      if (vOut > 0.1 && nOut !== undefined && nGnd !== undefined && nOut !== nGnd) {
         pushVs({
           compId: comp.id,
           nPos: nOut,
           nNeg: nGnd,
           voltage: vOut,
-          rInt: 0.1,
+          rInt: Math.max(0.2, regEffectiveR[comp.id] ?? 0.2),
           kind: 'reg_out',
         });
       }
@@ -1009,7 +1020,8 @@ function solveFixedTopology(
         break;
       }
       case 'relay':
-      case 'contactor': {
+      case 'contactor':
+      case 'solenoid_valve': {
         const coilV = comp.properties.coilVoltage ?? (comp.type === 'relay' ? 5 : 24);
         if (coilV < 110) {
           const na1 = graph.pinToNode[getPinKey(comp.id, 'a1')];
@@ -1084,6 +1096,13 @@ function solveFixedTopology(
         const nPos = graph.pinToNode[getPinKey(comp.id, 'pos')];
         const nNeg = graph.pinToNode[getPinKey(comp.id, 'neg')];
         stampConductance(nPos, nNeg, 1 / 120);
+        break;
+      }
+      case 'speaker': {
+        const nPos = graph.pinToNode[getPinKey(comp.id, 'pos')];
+        const nNeg = graph.pinToNode[getPinKey(comp.id, 'neg')];
+        const z = Math.max(2, Math.min(32, comp.properties.impedance ?? 8));
+        stampConductance(nPos, nNeg, 1 / z);
         break;
       }
       case 'servo': {
@@ -1247,6 +1266,8 @@ export function solveCircuitSinglePass(
   const scrOnStates: Record<string, boolean> = {};
   const triacGateStates: Record<string, boolean> = {};
   const regOutVoltages: Record<string, number> = {};
+  const regEffectiveR: Record<string, number> = {};
+  const regShortedIds = new Set<string>();
   const oscPhaseHighIds: Record<string, boolean> = { ...(options.oscPhaseHighIds ?? {}) };
   const timerActiveIds: Record<string, boolean> = { ...(options.timerActiveIds ?? {}) };
 
@@ -1308,6 +1329,7 @@ export function solveCircuitSinglePass(
       triacGateStates[comp.id] = false;
     } else if (comp.type === 'reg_78xx' || comp.type === 'reg_3v3') {
       regOutVoltages[comp.id] = 0;
+      regEffectiveR[comp.id] = 0.2;
     } else if (comp.type === 'tmp36' || comp.type === 'pir_sensor' || comp.type === 'soil_moisture_sensor') {
       logicStates[comp.id] = false;
     } else if (comp.type === 'led_rgb') {
@@ -1365,7 +1387,8 @@ export function solveCircuitSinglePass(
     triacGateStates,
     regOutVoltages,
     oscPhaseHighIds,
-    timerActiveIds
+    timerActiveIds,
+    regEffectiveR
   );
   if (!solved) {
     warnings.push({
@@ -1537,15 +1560,50 @@ export function solveCircuitSinglePass(
       } else if (comp.type === 'reg_78xx' || comp.type === 'reg_3v3') {
         const nIn = graph.pinToNode[getPinKey(comp.id, 'in')];
         const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
+        const nOut = graph.pinToNode[getPinKey(comp.id, 'out')];
         const vIn = nIn !== undefined && nGnd !== undefined
           ? (solved.nodeVoltages[nIn] ?? 0) - (solved.nodeVoltages[nGnd] ?? 0)
           : 0;
         const is3v3 = comp.type === 'reg_3v3';
         const target = is3v3 ? 3.3 : comp.properties.outputVoltage === 12 ? 12 : 5;
         const dropout = is3v3 ? 1.0 : 1.5;
-        const nextVout = vIn >= target + dropout ? target : vIn > dropout ? Math.max(0, vIn - dropout) : 0;
+        const iLimit = is3v3 ? 0.8 : 1.5;
+        const isOutShortedSameNode =
+          nOut !== undefined && nGnd !== undefined && nOut === nGnd && vIn > dropout;
+        const nextVout =
+          isOutShortedSameNode
+            ? 0
+            : vIn >= target + dropout
+              ? target
+              : vIn > dropout
+                ? Math.max(0, vIn - dropout)
+                : 0;
+
+        if (isOutShortedSameNode) {
+          regShortedIds.add(comp.id);
+        } else {
+          regShortedIds.delete(comp.id);
+        }
+
         if (Math.abs((regOutVoltages[comp.id] ?? 0) - nextVout) > 0.05) {
           regOutVoltages[comp.id] = nextVout;
+          changed = true;
+        }
+
+        // Giới hạn dòng ngắn mạch thực tế cho IC ổn áp tuyến tính (không bao giờ phát sinh 50A ảo)
+        const prevR = Math.max(0.2, regEffectiveR[comp.id] ?? 0.2);
+        const absIout = Math.abs(solved.regOutCurrents[comp.id] ?? 0);
+        if (nextVout > 0.1 && absIout > iLimit * 1.02) {
+          const rTotal = nextVout / absIout;
+          const rLoad = Math.max(0, rTotal - prevR);
+          const nextR = Math.max(prevR + 0.05, nextVout / iLimit - rLoad);
+          if (Math.abs(nextR - prevR) > 0.02) {
+            regEffectiveR[comp.id] = Math.min(1000, nextR);
+            regShortedIds.add(comp.id);
+            changed = true;
+          }
+        } else if (nextVout <= 0.1 && prevR > 0.2) {
+          regEffectiveR[comp.id] = 0.2;
           changed = true;
         }
       } else if (comp.type === 'tmp36' || comp.type === 'pir_sensor' || comp.type === 'soil_moisture_sensor') {
@@ -1737,7 +1795,8 @@ export function solveCircuitSinglePass(
       triacGateStates,
       regOutVoltages,
       oscPhaseHighIds,
-      timerActiveIds
+      timerActiveIds,
+      regEffectiveR
     );
     if (!nextSolved) break;
     solved = nextSolved;
@@ -2068,9 +2127,21 @@ export function solveCircuitSinglePass(
       addInjection(kGnd, -gndReturn);
       totalCurrent += mcuTotalOut;
 
-      const analogReadA0 = Math.round(
-        Math.max(0, Math.min(1023, ((vA0 - vGnd) / 5.0) * 1023))
-      );
+      const toAdc = (vPin: number) =>
+        Math.round(Math.max(0, Math.min(1023, ((vPin - vGnd) / 5.0) * 1023)));
+      const vA1 = pinVoltages[getPinKey(comp.id, 'a1')] ?? vGnd;
+      const vA2 = pinVoltages[getPinKey(comp.id, 'a2')] ?? vGnd;
+      const vA3 = pinVoltages[getPinKey(comp.id, 'a3')] ?? vGnd;
+      resPins.a1 = vA1;
+      resPins.a2 = vA2;
+      resPins.a3 = vA3;
+      const analogReadA0 = toAdc(vA0);
+      const analogReads = {
+        a0: analogReadA0,
+        a1: toAdc(vA1),
+        a2: toAdc(vA2),
+        a3: toAdc(vA3),
+      };
 
       componentResults[comp.id] = {
         id: comp.id,
@@ -2081,6 +2152,7 @@ export function solveCircuitSinglePass(
         brightness: 0,
         status: 'ok',
         analogReadA0,
+        analogReads,
       };
     } else if (comp.type === 'led_rgb') {
       const commonAnode = comp.properties.commonType === 'anode';
@@ -2462,19 +2534,37 @@ export function solveCircuitSinglePass(
       const vIn = pinVoltages[kIn] ?? 0;
       const vGnd = pinVoltages[kGnd] ?? 0;
       const vOut = pinVoltages[kOut] ?? 0;
+      const vInDiff = vIn - vGnd;
+      const iQ = vInDiff / 1000;
       const iOut = solved.regOutCurrents[comp.id] ?? 0;
+      // Cân bằng KCL đúng theo từng nút MNA: dòng tĩnh từ IN -> GND, dòng tải từ nguồn OUT -> GND
+      addInjection(kIn, -iQ);
       addInjection(kOut, iOut);
-      addInjection(kGnd, -iOut);
-      const drop = Math.max(0, (vIn - vGnd) - (vOut - vGnd));
+      addInjection(kGnd, iQ - iOut);
+      const drop = Math.max(0, vInDiff - (vOut - vGnd));
       const minOk = comp.type === 'reg_3v3' ? 2.8 : 4.0;
+      const isOutShorted = regShortedIds.has(comp.id) && vInDiff > (comp.type === 'reg_3v3' ? 1.0 : 1.5);
+      const nOut = graph.pinToNode[kOut];
+      const nGnd = graph.pinToNode[kGnd];
+      const isSameNodeShort = nOut !== undefined && nGnd !== undefined && nOut === nGnd && vInDiff > 1.5;
+      if (isOutShorted || isSameNodeShort) {
+        const iLimit = comp.type === 'reg_3v3' ? 0.8 : 1.5;
+        warnings.push({
+          componentId: comp.id,
+          code: 'short_circuit',
+          message: isSameNodeShort
+            ? `IC ổn áp ${comp.properties.label || comp.id} bị chập trực tiếp chân OUT với GND (tự bảo vệ ngắt/giới hạn ~${iLimit.toFixed(1)}A)!`
+            : `IC ổn áp ${comp.properties.label || comp.id} đang quá tải / chập ngõ ra (giới hạn dòng ~${Math.abs(iOut).toFixed(2)}A / ${iLimit.toFixed(1)}A)!`,
+        });
+      }
       componentResults[comp.id] = {
         id: comp.id,
         pinVoltages: { in: vIn, gnd: vGnd, out: vOut },
-        current: Math.abs(iOut),
+        current: Math.abs(iOut) > CURRENT_DISPLAY_EPS ? Math.abs(iOut) : Math.abs(iQ),
         voltageDrop: Math.abs(vOut - vGnd),
-        power: Math.abs(iOut * drop),
-        brightness: vOut - vGnd >= minOk ? 1 : 0,
-        status: vOut - vGnd >= minOk ? 'ok' : 'off',
+        power: Math.abs(iOut * drop) + Math.abs(iQ * vInDiff),
+        brightness: !isOutShorted && vOut - vGnd >= minOk ? 1 : 0,
+        status: isOutShorted || isSameNodeShort ? 'short_circuit' : vOut - vGnd >= minOk ? 'ok' : 'off',
       };
     } else if (comp.type === 'ic_555') {
       const kVcc = getPinKey(comp.id, 'vcc');
@@ -2640,8 +2730,12 @@ export function solveCircuitSinglePass(
       const k2 = getPinKey(comp.id, 'p2');
       const v1 = pinVoltages[k1] ?? 0;
       const v2 = pinVoltages[k2] ?? 0;
-      const r = getNtcResistance(comp.properties.temperatureC ?? 25);
+      const ambTemp = comp.properties.temperatureC ?? 25;
+      const r = getNtcResistance(ambTemp);
       const i = (v1 - v2) / r;
+      const power = i * i * r;
+      // Tự nung nhẹ do dòng điện chạy qua NTC (tối đa +65°C)
+      const effectiveTempC = Math.min(200, Math.round((ambTemp + Math.min(65, power * 120)) * 10) / 10);
       addInjection(k1, -i);
       addInjection(k2, i);
       componentResults[comp.id] = {
@@ -2649,10 +2743,11 @@ export function solveCircuitSinglePass(
         pinVoltages: { p1: v1, p2: v2 },
         current: Math.abs(i),
         voltageDrop: Math.abs(v1 - v2),
-        power: i * i * r,
+        power,
         brightness: 0,
         status: Math.abs(i) >= CURRENT_DISPLAY_EPS ? 'ok' : 'open',
         effectiveResistance: r,
+        temperatureC: effectiveTempC,
       };
     } else if (
       comp.type === 'ac_source_1p' ||
@@ -2822,6 +2917,37 @@ export function solveCircuitSinglePass(
         brightness: sounding ? 1 : 0,
         status: sounding ? 'on' : 'off',
         buzzerFreq: sounding ? Math.min(4000, Math.max(200, comp.properties.frequencyHz ?? 1200)) : undefined,
+      };
+    } else if (comp.type === 'speaker') {
+      const kPos = getPinKey(comp.id, 'pos');
+      const kNeg = getPinKey(comp.id, 'neg');
+      const vPos = pinVoltages[kPos] ?? 0;
+      const vNeg = pinVoltages[kNeg] ?? 0;
+      resPins.pos = vPos;
+      resPins.neg = vNeg;
+      const diff = vPos - vNeg;
+      const z = Math.max(2, Math.min(32, comp.properties.impedance ?? 8));
+      const burned = Boolean(comp.properties.burned);
+      const current = burned ? 0 : diff / z;
+      const power = Math.abs(current * diff);
+      const rated = Math.max(0.5, comp.properties.ratedPower ?? 10);
+      const band = comp.properties.speakerBand ?? 'mid';
+      const spec = SPEAKER_BAND_SPECS[band];
+      const sounding = !burned && Math.abs(diff) >= 0.8;
+      const volume = sounding ? Math.min(1, Math.max(0.18, Math.sqrt(power / rated))) : 0;
+      addInjection(kPos, -current);
+      addInjection(kNeg, current);
+      componentResults[comp.id] = {
+        id: comp.id,
+        pinVoltages: resPins,
+        current,
+        voltageDrop: Math.abs(diff),
+        power,
+        brightness: volume,
+        status: burned ? 'burned' : sounding ? 'on' : 'off',
+        speakerBand: band,
+        speakerFreq: sounding ? (comp.properties.frequencyHz ?? spec.centerFreqHz) : undefined,
+        speakerVolume: volume,
       };
     } else if (comp.type === 'servo') {
       const kVcc = getPinKey(comp.id, 'vcc');
@@ -3236,6 +3362,9 @@ export function solveCircuitSinglePass(
     res.powerRatio = thermal.powerRatio;
     res.thermalState = thermal.thermalState;
     res.burnReason = thermal.burnReason;
+    if (res.temperatureC === undefined) {
+      res.temperatureC = computeComponentSteadyTemp(comp, res.power);
+    }
 
     if (thermal.thermalState === 'burned') {
       res.status = 'burned';
@@ -3272,6 +3401,7 @@ export function solveCircuitSinglePass(
     wr.ampacity = ev.ampacity;
     wr.loadRatio = ev.loadRatio;
     wr.thermalState = ev.thermalState;
+    wr.temperatureC = w.burned ? 25 : computeWireSteadyTemp(wr.current, ev.gaugeMm2);
     if (w.burned) {
       wr.active = false;
       wr.current = 0;
@@ -3345,11 +3475,25 @@ export function solveCircuit(
   }
 
   if (!hasOpticalPair && !hasWirelessPair) {
-    return solveCircuitSinglePass(components, wires, options, {
+    const single = solveCircuitSinglePass(components, wires, options, {
       ldrAddedLight: {},
       rxStates: {},
       bridgeAcVoltages,
     });
+    const hyd = solveHydraulics(
+      components,
+      wires,
+      single.components,
+      single.wires,
+      options.tankLevels ?? {},
+      options.dt ?? 0
+    );
+    const mech = solveMechanics(components, wires, single.components, single.wires);
+    const extraWarnings = [...hyd.warnings, ...mech.warnings];
+    if (extraWarnings.length > 0) {
+      single.warnings = [...single.warnings, ...extraWarnings];
+    }
+    return single;
   }
 
   let ldrAddedLight: Record<string, number> = {};
@@ -3410,8 +3554,19 @@ export function solveCircuit(
     });
   }
 
+  const hyd = solveHydraulics(
+    components,
+    wires,
+    result.components,
+    result.wires,
+    options.tankLevels ?? {},
+    options.dt ?? 0
+  );
+  const mech = solveMechanics(components, wires, result.components, result.wires);
+  const extraWarnings = [...hyd.warnings, ...mech.warnings];
   return {
     ...result,
+    warnings: extraWarnings.length > 0 ? [...result.warnings, ...extraWarnings] : result.warnings,
     opticalLinks,
     wirelessLinks,
   };

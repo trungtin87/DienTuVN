@@ -61,6 +61,7 @@ export type ComponentType =
   | 'ntc'
   | 'motor_dc'
   | 'buzzer'
+  | 'speaker'
   | 'servo'
   | 'ultrasonic'
   // Tools
@@ -96,7 +97,13 @@ export type ComponentType =
   | 'oscilloscope'
   // Power Control
   | 'mosfet_p'
-  | 'reg_3v3';
+  | 'reg_3v3'
+  // Hydraulics & Irrigation
+  | 'water_tank'
+  | 'solenoid_valve'
+  | 'sprinkler_valve'
+  // Mechanical Transmission (1 polymorphic rotary component parameterized by mechKind)
+  | 'mech_rotor';
 
 export type LedColor = 'red' | 'green' | 'blue' | 'yellow';
 
@@ -115,6 +122,18 @@ export type WireGauge = 0.25 | 0.5 | 0.75 | 1.0 | 1.5 | 2.5 | 4.0 | 6.0;
 export type MotorPoles = 2 | 4 | 6;
 
 export type ThermalState = 'normal' | 'warm' | 'overheated' | 'burned';
+
+export type SpeakerBand = 'bass' | 'mid' | 'treble';
+
+export type MotorHeadType = 'none' | 'pump' | 'compressor';
+
+export type PipeMaterial = 'pvc' | 'hdpe' | 'steel';
+
+export type WireKind = 'wire' | 'pipe' | 'belt';
+
+export type MechKind = 'shaft' | 'pulley' | 'gear' | 'flywheel' | 'fan';
+
+export type BeltType = 'belt' | 'chain' | 'gear_mesh' | 'shaft_link';
 
 export interface WireJunction {
   id: string;
@@ -157,6 +176,10 @@ export interface CircuitComponentProperties {
   wirelessRange?: number;
   /** Piezo buzzer tone frequency in Hz (200..4000) */
   frequencyHz?: number;
+  /** Speaker frequency band ('bass' | 'mid' | 'treble') */
+  speakerBand?: SpeakerBand;
+  /** Speaker nominal impedance in Ohms (4 or 8) */
+  impedance?: number;
   /** Ultrasonic HC-SR04 target distance in cm (2..400) */
   distanceCm?: number;
   /** Servo SG90 manual/override angle 0..180 degrees */
@@ -225,6 +248,32 @@ export interface CircuitComponentProperties {
   ratedCurrent?: number;
   /** Simulate mechanically stalled/locked rotor condition */
   lockedRotor?: boolean;
+  /** Optional mechanical head attached to motor shaft ('none' | 'pump' | 'compressor') */
+  motorHead?: MotorHeadType;
+  /** Water tank volume in liters (200..20000) */
+  tankVolumeLiters?: number;
+  /** Water tank base elevation above ground in meters (0..25) */
+  tankElevationM?: number;
+  /** Water tank initial/manual water level percentage (0..100) */
+  waterLevelPct?: number;
+  /** Solenoid valve internal orifice diameter in mm */
+  valveOrificeMm?: number;
+  /** Sprinkler/nozzle orifice diameter in mm (1.0..8.0) */
+  nozzleOrificeMm?: number;
+  /** Number of nozzles on a sprinkler manifold (1..12) */
+  nozzleCount?: number;
+  /** Manual valve opening percentage (0..100) */
+  valveOpenPct?: number;
+  /** Rated maximum pressure in bar for valve / tank / head */
+  maxPressureBar?: number;
+  /** Polymorphic mechanical rotary part mode ('shaft' | 'pulley' | 'gear' | 'flywheel' | 'fan') */
+  mechKind?: MechKind;
+  /** Effective pitch diameter in mm for pulley/gear/flywheel/fan or motor shaft coupling (20..240) */
+  mechDiameterMm?: number;
+  /** Tooth count when mechKind === 'gear' (8..60) */
+  mechTeeth?: number;
+  /** Mechanical load torque in Nm applied on this rotor (0..50) */
+  mechLoadNm?: number;
   /** True when component is permanently damaged / open-circuit until replaced */
   burned?: boolean;
   /** Vietnamese explanation of why the component burned out */
@@ -338,6 +387,20 @@ export interface Wire {
   from: WireEndpoint;
   to: WireEndpoint;
   color: string;
+  /** Optional routing kind: electrical wire (default) or fluid pipe */
+  kind?: WireKind;
+  /** Optional pipe outer diameter in mm (for kind === 'pipe') */
+  pipeDiameterMm?: number;
+  /** Optional pipe wall thickness in mm (for kind === 'pipe') */
+  pipeWallMm?: number;
+  /** Optional pipe material (default 'pvc') */
+  pipeMaterial?: PipeMaterial;
+  /** Optional pipe rated pressure in bar */
+  pipeMaxPressureBar?: number;
+  /** Optional mechanical linkage type (for kind === 'belt') */
+  beltType?: BeltType;
+  /** Crossed flat/V belt reverses rotation direction */
+  beltCrossed?: boolean;
   /** Optional user-placed bend waypoints for manual wire routing */
   waypoints?: WireWaypoint[];
   /** Wire conductor cross-section in mm² (default 1.5 mm² for backward compatibility) */
@@ -362,6 +425,10 @@ export interface CircuitProject {
   /** Blockly workspace JSON states keyed by programmable chip component ID */
   blocklyStates?: Record<string, Record<string, unknown>>;
   arduinoCodeByMcu?: Record<string, string>;
+  /** Serialized PLC Blockly workspace JSON state */
+  plcBlocklyState?: Record<string, unknown> | null;
+  /** Generated/edited IEC 61131-3 Structured Text code */
+  plcStCode?: string;
 }
 
 export type ComponentStatus =
@@ -436,6 +503,8 @@ export interface ComponentSimulationResult {
   effectiveResistance?: number;
   /** For MCU: read Analog value 0..1023 at pin A0 */
   analogReadA0?: number;
+  /** For MCU: read Analog values 0..1023 across pins A0..A3 */
+  analogReads?: Partial<Record<'a0' | 'a1' | 'a2' | 'a3', number>>;
   /** For Logic Gate: output logic level */
   logicOutput?: boolean;
   /** For RGB LED: normalized channel brightness 0..1 */
@@ -460,6 +529,26 @@ export interface ComponentSimulationResult {
   servoAngle?: number;
   /** For Piezo Buzzer: live active tone frequency in Hz */
   buzzerFreq?: number;
+  /** For Speaker: active frequency band */
+  speakerBand?: SpeakerBand;
+  /** For Speaker: live playback frequency in Hz */
+  speakerFreq?: number;
+  /** For Speaker: normalized amplitude 0..1 */
+  speakerVolume?: number;
+  /** Live simulated component temperature in Celsius */
+  temperatureC?: number;
+  /** For Motors with pump/compressor head or hydraulic parts: flow rate in L/h */
+  flowRateLph?: number;
+  /** For Motors with pump/compressor head or hydraulic parts: pressure in bar */
+  pressureBar?: number;
+  /** For Water tank: live water level 0..100 % */
+  waterLevelPct?: number;
+  /** For Water tank: auto-computed physical dimensions */
+  tankDims?: { widthCm: number; depthCm: number; heightCm: number; wallMm: number };
+  /** For Solenoid / Sprinkler valve: open state */
+  valveOpen?: boolean;
+  /** For Motors: attached mechanical head type */
+  headType?: MotorHeadType;
   /** For Ultrasonic HC-SR04: target distance in cm */
   distanceCm?: number;
   /** For DC Motor: rotation direction determined by polarity */
@@ -468,6 +557,16 @@ export interface ComponentSimulationResult {
   actualRpm?: number;
   /** For Motors: rated nameplate speed in RPM */
   ratedRpm?: number;
+  /** For Mechanical rotors / motors: output torque in Nm */
+  torqueNm?: number;
+  /** For Mechanical rotors: mechanical transmission ratio vs driving motor */
+  mechRatio?: number;
+  /** For Mechanical rotors: rotational inertia J in kg·m² (flywheel / heavy pulley) */
+  inertiaKgM2?: number;
+  /** For Mechanical rotors: angular kinetic energy in Joules */
+  kineticEnergyJ?: number;
+  /** For Mechanical fan: relative airflow in m³/h */
+  airflowM3h?: number;
   /** Rated safe power limit in Watts */
   ratedPowerLimit?: number;
   /** Actual dissipated power / ratedPowerLimit */
@@ -515,6 +614,24 @@ export interface WireSimulationResult {
   loadRatio?: number;
   /** Wire thermal condition */
   thermalState?: ThermalState;
+  /** Live simulated wire temperature in Celsius */
+  temperatureC?: number;
+  /** For pipes (kind === 'pipe'): flow rate in L/h */
+  flowRateLph?: number;
+  /** For pipes: static/dynamic pressure in bar */
+  pressureBar?: number;
+  /** For pipes: water flow velocity in m/s */
+  velocityMs?: number;
+  /** For pipes: true when pressure exceeds rated max pressure */
+  pipeBurst?: boolean;
+  /** For mechanical belts/links (kind === 'belt'): transmission ratio (driver / driven) */
+  mechRatio?: number;
+  /** For mechanical belts/links: transmitted RPM */
+  mechRpm?: number;
+  /** For mechanical belts/links: transmitted torque in Nm */
+  mechTorqueNm?: number;
+  /** For mechanical belts/links: true if rotation is reversed across this link */
+  mechReversed?: boolean;
 }
 
 export interface SimulationWarning {
@@ -531,7 +648,9 @@ export interface SimulationWarning {
     | 'wire_burned'
     | 'overpower'
     | 'motor_overheat'
-    | 'burned';
+    | 'burned'
+    | 'pipe_overpressure'
+    | 'mech_overload';
   message: string;
 }
 

@@ -313,3 +313,73 @@ test('Tìm kiếm Quick Finder không dấu cho các linh kiện mới', () => {
   assert.ok(searchComponents('hanh trinh').some((c) => c.type === 'limit_switch'));
   assert.ok(searchComponents('nhiet dien tro').some((c) => c.type === 'ntc'));
 });
+
+test('LM7805 với nguồn 24V và SW1 mở chỉ mang dòng tĩnh ~24mA, không báo cháy dây', () => {
+  const comps = [
+    makeComp('bt1', 'battery_9v', { voltage: 24, label: 'BT1' }),
+    makeComp('reg1', 'reg_78xx', { outputVoltage: 5, label: 'LM7805' }),
+    makeComp('jnc1', 'wire_junction', {}),
+    makeComp('sw1', 'switch', { closed: false, label: 'SW1' }),
+    makeComp('r1', 'resistor', { resistance: 330, label: 'R1' }),
+  ];
+  const wires = [
+    makeWire('w1', 'bt1', 'pos', 'reg1', 'in'),
+    makeWire('w2', 'bt1', 'neg', 'jnc1', 'p'),
+    makeWire('w3', 'jnc1', 'p', 'reg1', 'gnd'),
+    makeWire('w4', 'reg1', 'out', 'sw1', 'p1'),
+    makeWire('w5', 'sw1', 'p2', 'r1', 'p1'),
+    makeWire('w6', 'r1', 'p2', 'jnc1', 'p'),
+  ];
+  const res = solveCircuit(comps, wires);
+  assert.ok(Math.abs(res.totalCurrent - 0.024) < 0.002, `Dòng tổng phải ~24mA: ${res.totalCurrent}`);
+  assert.ok(Math.abs(res.wires.w1.current - 0.024) < 0.002, `Dây IN phải ~24mA: ${res.wires.w1.current}`);
+  assert.ok(Math.abs(res.wires.w4.current) < 0.001, `Dây OUT khi SW1 mở phải ~0A: ${res.wires.w4.current}`);
+  assert.equal(res.warnings.length, 0, `Không được có cảnh báo giả: ${JSON.stringify(res.warnings)}`);
+});
+
+test('LM7805 chập chân OUT với GND qua nút nối T hoặc công tắc không bao giờ sinh dòng giả 50A', () => {
+  const compsSame = [
+    makeComp('bt1', 'battery_9v', { voltage: 24, label: 'BT1' }),
+    makeComp('reg1', 'reg_78xx', { outputVoltage: 5, label: 'LM7805' }),
+    makeComp('jnc1', 'wire_junction', {}),
+  ];
+  const wiresSame = [
+    makeWire('w1', 'bt1', 'pos', 'reg1', 'in'),
+    makeWire('w2', 'bt1', 'neg', 'jnc1', 'p'),
+    makeWire('w3', 'jnc1', 'p', 'reg1', 'gnd'),
+    makeWire('w4', 'reg1', 'out', 'jnc1', 'p'),
+  ];
+  const resSame = solveCircuit(compsSame, wiresSame);
+  for (const w of Object.values(resSame.wires)) {
+    assert.ok(Math.abs(w.current) < 2.0, `Dây ${w.id} không được quá dòng giả: ${w.current}A`);
+  }
+  assert.ok(
+    resSame.warnings.every((w) => w.code !== 'wire_hot' && w.code !== 'wire_burned'),
+    `Không được báo cháy dây 50A giả: ${JSON.stringify(resSame.warnings)}`
+  );
+  assert.ok(
+    resSame.warnings.some((w) => w.componentId === 'reg1' && w.code === 'short_circuit'),
+    'Phải cảnh báo chập trực tiếp trên IC LM7805'
+  );
+
+  // Chập qua công tắc đóng (điện trở rất nhỏ 0.01 Ohm) vẫn được giới hạn dòng ~1.5A
+  const compsSw = [
+    makeComp('bt1', 'battery_9v', { voltage: 24, label: 'BT1' }),
+    makeComp('reg1', 'reg_78xx', { outputVoltage: 5, label: 'LM7805' }),
+    makeComp('sw1', 'switch', { closed: true, label: 'SW1' }),
+  ];
+  const wiresSw = [
+    makeWire('w1', 'bt1', 'pos', 'reg1', 'in'),
+    makeWire('w2', 'bt1', 'neg', 'reg1', 'gnd'),
+    makeWire('w3', 'reg1', 'out', 'sw1', 'p1'),
+    makeWire('w4', 'sw1', 'p2', 'reg1', 'gnd'),
+  ];
+  const resSw = solveCircuit(compsSw, wiresSw);
+  assert.ok(resSw.components.reg1.current <= 1.65, `LM7805 phải giới hạn dòng ~1.5A: ${resSw.components.reg1.current}A`);
+  assert.ok(Math.abs(resSw.wires.w3.current) <= 1.65, `Dây OUT phải <= 1.65A: ${resSw.wires.w3.current}A`);
+  assert.ok(
+    resSw.warnings.every((w) => w.code !== 'wire_hot' && w.code !== 'wire_burned'),
+    `Dây 1.5mm2 không được báo nóng/cháy khi LM7805 tự giới hạn dòng: ${JSON.stringify(resSw.warnings)}`
+  );
+});
+

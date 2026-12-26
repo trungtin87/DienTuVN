@@ -108,8 +108,8 @@ export function buildCircuitGraph(
   }
 
   for (const wire of wires) {
-    // Bỏ qua dây đã cháy/đứt mạch để mô phỏng hở mạch thực tế
-    if (wire.burned) continue;
+    // Bỏ qua dây đã cháy/đứt mạch, đường ống thủy lực và dây truyền động cơ khí (không dẫn điện)
+    if (wire.burned || wire.kind === 'pipe' || wire.kind === 'belt') continue;
     const fromKey = getPinKey(wire.from.componentId, wire.from.pin);
     const toKey = getPinKey(wire.to.componentId, wire.to.pin);
     if (!validPins.has(fromKey) || !validPins.has(toKey)) continue;

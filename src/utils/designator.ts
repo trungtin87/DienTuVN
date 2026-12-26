@@ -71,6 +71,11 @@ const PCB_PREFIX_MAP: Partial<Record<ComponentType, string>> = {
   motor_3p: 'M',
   servo: 'SV',
   buzzer: 'BZ',
+  speaker: 'SPK',
+  water_tank: 'TK',
+  solenoid_valve: 'YV',
+  sprinkler_valve: 'NZ',
+  mech_rotor: 'GR',
   ultrasonic: 'SN',
   pir_sensor: 'SN',
   soil_moisture_sensor: 'SN',
@@ -140,6 +145,16 @@ export function getDefaultDesignatorOffset(type: ComponentType): { x: number; y:
       return { x: -46, y: -56 };
     case 'motor_3p':
       return { x: -54, y: -64 };
+    case 'water_tank':
+      return { x: -56, y: -66 };
+    case 'solenoid_valve':
+      return { x: -48, y: -48 };
+    case 'sprinkler_valve':
+      return { x: -42, y: -48 };
+    case 'mech_rotor':
+      return { x: -44, y: -56 };
+    case 'speaker':
+      return { x: -44, y: -52 };
     case 'lcd_16x2':
       return { x: -88, y: -58 };
     case 'switch':

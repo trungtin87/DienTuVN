@@ -8,7 +8,13 @@ import { TopToolbar } from './components/ui/TopToolbar';
 import { COMPONENT_DEFS } from './engine/componentMeta';
 import type { ComponentType } from './engine/types';
 import { useCircuitStore } from './store/useCircuitStore';
-import { stopBuzzerAudio, updateBuzzerAudio } from './utils/audio';
+import {
+  stopBuzzerAudio,
+  stopSpeakerAudio,
+  updateBuzzerAudio,
+  updateSpeakerAudio,
+  type ActiveSpeakerAudio,
+} from './utils/audio';
 
 export default function App() {
   const {
@@ -115,24 +121,37 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [isSimulating, stepSimulation]);
 
-  // Đồng bộ âm thanh còi Piezo theo mô phỏng trực tiếp
+  // Đồng bộ âm thanh còi Piezo và Loa 3 dải (Bass / Mid / Treble) theo mô phỏng trực tiếp
   useEffect(() => {
     if (!isSimulating || !simulationResult || buzzerMuted) {
       stopBuzzerAudio();
+      stopSpeakerAudio();
       return;
     }
     let activeFreq: number | null = null;
-    for (const res of Object.values(simulationResult.components)) {
-      if (res.buzzerFreq && res.buzzerFreq > 0) {
+    const activeSpeakers: ActiveSpeakerAudio[] = [];
+    for (const [id, res] of Object.entries(simulationResult.components)) {
+      if (activeFreq === null && res.buzzerFreq && res.buzzerFreq > 0) {
         activeFreq = res.buzzerFreq;
-        break;
+      }
+      if (res.speakerFreq && res.speakerFreq > 0 && res.speakerBand) {
+        activeSpeakers.push({
+          id,
+          band: res.speakerBand,
+          freqHz: res.speakerFreq,
+          volume: res.speakerVolume ?? 0.5,
+        });
       }
     }
     updateBuzzerAudio(activeFreq, buzzerMuted);
+    updateSpeakerAudio(activeSpeakers, buzzerMuted);
   }, [isSimulating, simulationResult, buzzerMuted]);
 
   useEffect(() => {
-    return () => stopBuzzerAudio();
+    return () => {
+      stopBuzzerAudio();
+      stopSpeakerAudio();
+    };
   }, []);
 
   // Tự ẩn thông báo nổi sau 2.8 giây

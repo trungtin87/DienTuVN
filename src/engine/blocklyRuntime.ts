@@ -16,17 +16,28 @@ export interface BlocklyWorkspaceJson {
   };
 }
 
+export type AnalogPinKey = 'a0' | 'a1' | 'a2' | 'a3';
+export type AnalogPinReads = Partial<Record<AnalogPinKey, number>>;
+
 export type AstStmt =
   | { kind: 'write'; pin: McuDigitalPin; high: boolean }
   | { kind: 'wait'; seconds: number }
   | { kind: 'lcd_print'; line: 0 | 1; textExpr: AstExpr }
+  | { kind: 'lcd_clear' }
+  | { kind: 'var_set'; name: string; valueExpr: AstExpr }
   | { kind: 'if'; condition: AstExpr; thenBody: AstStmt[]; elseBody: AstStmt[] };
 
 export type AstExpr =
   | { kind: 'number'; value: number }
   | { kind: 'text'; value: string }
   | { kind: 'bool'; value: boolean }
-  | { kind: 'analog_read' }
+  | { kind: 'analog_read'; pin: AnalogPinKey }
+  | { kind: 'var_get'; name: string }
+  | { kind: 'math'; op: 'ADD' | 'MINUS' | 'MULTIPLY' | 'DIVIDE' | 'POWER'; left: AstExpr; right: AstExpr }
+  | { kind: 'map'; val: AstExpr; fl: AstExpr; fh: AstExpr; tl: AstExpr; th: AstExpr }
+  | { kind: 'concat'; left: AstExpr; right: AstExpr }
+  | { kind: 'logic_op'; op: 'AND' | 'OR'; left: AstExpr; right: AstExpr }
+  | { kind: 'logic_not'; inner: AstExpr }
   | { kind: 'compare'; op: 'EQ' | 'NEQ' | 'LT' | 'LTE' | 'GT' | 'GTE'; left: AstExpr; right: AstExpr };
 
 export interface CompiledProgram {
@@ -36,6 +47,15 @@ export interface CompiledProgram {
 
 function isDigitalPin(val: unknown): val is McuDigitalPin {
   return val === 'd2' || val === 'd3' || val === 'd4' || val === 'd5';
+}
+
+function toAnalogPin(val: unknown): AnalogPinKey {
+  const s = String(val ?? 'a0').toLowerCase();
+  return s === 'a1' || s === 'a2' || s === 'a3' ? s : 'a0';
+}
+
+function pickInput(block: BlocklyJsonBlock, name: string): BlocklyJsonBlock | undefined {
+  return block.inputs?.[name]?.block ?? block.inputs?.[name]?.shadow;
 }
 
 function parseExpr(block?: BlocklyJsonBlock): AstExpr {
@@ -50,16 +70,50 @@ function parseExpr(block?: BlocklyJsonBlock): AstExpr {
     }
     case 'logic_boolean':
       return { kind: 'bool', value: block.fields?.BOOL === 'TRUE' || block.fields?.BOOL === true };
+    case 'ard_const_val': {
+      const v = String(block.fields?.VAL ?? 'LOW');
+      if (v === 'HIGH' || v === 'true') return { kind: 'bool', value: true };
+      if (v === 'LOW' || v === 'false') return { kind: 'bool', value: false };
+      return { kind: 'text', value: v };
+    }
     case 'mcu_analog_read':
-      return { kind: 'analog_read' };
+      return { kind: 'analog_read', pin: toAnalogPin(block.fields?.PIN) };
+    case 'ard_var_get':
+      return { kind: 'var_get', name: String(block.fields?.NAME ?? 'val').trim() || 'val' };
+    case 'math_arithmetic': {
+      const opRaw = String(block.fields?.OP ?? 'ADD');
+      const op = (['ADD', 'MINUS', 'MULTIPLY', 'DIVIDE', 'POWER'].includes(opRaw)
+        ? opRaw
+        : 'ADD') as 'ADD' | 'MINUS' | 'MULTIPLY' | 'DIVIDE' | 'POWER';
+      return { kind: 'math', op, left: parseExpr(pickInput(block, 'A')), right: parseExpr(pickInput(block, 'B')) };
+    }
+    case 'ard_map':
+      return {
+        kind: 'map',
+        val: parseExpr(pickInput(block, 'VAL')),
+        fl: parseExpr(pickInput(block, 'FL')),
+        fh: parseExpr(pickInput(block, 'FH')),
+        tl: parseExpr(pickInput(block, 'TL')),
+        th: parseExpr(pickInput(block, 'TH')),
+      };
+    case 'ard_str_concat':
+      return {
+        kind: 'concat',
+        left: parseExpr(pickInput(block, 'A')),
+        right: parseExpr(pickInput(block, 'B')),
+      };
+    case 'logic_operation': {
+      const op = String(block.fields?.OP ?? 'AND') === 'OR' ? 'OR' : 'AND';
+      return { kind: 'logic_op', op, left: parseExpr(pickInput(block, 'A')), right: parseExpr(pickInput(block, 'B')) };
+    }
+    case 'logic_negate':
+      return { kind: 'logic_not', inner: parseExpr(pickInput(block, 'BOOL')) };
     case 'logic_compare': {
       const opRaw = String(block.fields?.OP ?? 'GT');
       const op = (['EQ', 'NEQ', 'LT', 'LTE', 'GT', 'GTE'].includes(opRaw)
         ? opRaw
         : 'GT') as 'EQ' | 'NEQ' | 'LT' | 'LTE' | 'GT' | 'GTE';
-      const a = block.inputs?.A?.block ?? block.inputs?.A?.shadow;
-      const b = block.inputs?.B?.block ?? block.inputs?.B?.shadow;
-      return { kind: 'compare', op, left: parseExpr(a), right: parseExpr(b) };
+      return { kind: 'compare', op, left: parseExpr(pickInput(block, 'A')), right: parseExpr(pickInput(block, 'B')) };
     }
     default:
       return { kind: 'number', value: 0 };
@@ -84,12 +138,21 @@ function parseChain(startBlock?: BlocklyJsonBlock): AstStmt[] {
       case 'mcu_lcd_print': {
         const rawLine = Number(cur.fields?.LINE ?? 1);
         const line: 0 | 1 = rawLine === 2 ? 1 : 0;
-        const txtInput = cur.inputs?.TEXT?.block ?? cur.inputs?.TEXT?.shadow;
-        stmts.push({ kind: 'lcd_print', line, textExpr: parseExpr(txtInput) });
+        stmts.push({ kind: 'lcd_print', line, textExpr: parseExpr(pickInput(cur, 'TEXT')) });
+        break;
+      }
+      case 'ard_lcd_clear': {
+        stmts.push({ kind: 'lcd_clear' });
+        break;
+      }
+      case 'ard_var_decl':
+      case 'ard_var_set': {
+        const name = String(cur.fields?.NAME ?? 'val').trim() || 'val';
+        stmts.push({ kind: 'var_set', name, valueExpr: parseExpr(pickInput(cur, 'VALUE')) });
         break;
       }
       case 'mcu_wait': {
-        const secInput = cur.inputs?.SECONDS?.block ?? cur.inputs?.SECONDS?.shadow;
+        const secInput = pickInput(cur, 'SECONDS');
         let seconds = Number(cur.fields?.SECONDS ?? 0.5);
         if (secInput) {
           const expr = parseExpr(secInput);
@@ -99,7 +162,7 @@ function parseChain(startBlock?: BlocklyJsonBlock): AstStmt[] {
         break;
       }
       case 'controls_if': {
-        const condBlock = cur.inputs?.IF0?.block ?? cur.inputs?.IF0?.shadow;
+        const condBlock = pickInput(cur, 'IF0');
         const doBlock = cur.inputs?.DO0?.block;
         const elseBlock = cur.inputs?.ELSE?.block;
         stmts.push({
@@ -139,7 +202,20 @@ export function compileBlocklyWorkspace(state: Record<string, unknown> | null | 
   return program;
 }
 
-function evalExpr(expr: AstExpr, analogA0: number): number | boolean | string {
+function formatRuntimeValue(v: number | boolean | string): string {
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) return 'Err';
+    return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
+  }
+  if (typeof v === 'boolean') return v ? '1' : '0';
+  return v;
+}
+
+function evalExpr(
+  expr: AstExpr,
+  analogPins: AnalogPinReads,
+  vars: Record<string, number | boolean | string>
+): number | boolean | string {
   switch (expr.kind) {
     case 'number':
       return expr.value;
@@ -148,15 +224,60 @@ function evalExpr(expr: AstExpr, analogA0: number): number | boolean | string {
     case 'bool':
       return expr.value;
     case 'analog_read':
-      return analogA0;
+      return analogPins[expr.pin] ?? 0;
+    case 'var_get':
+      return vars[expr.name] ?? 0;
+    case 'math': {
+      const l = Number(evalExpr(expr.left, analogPins, vars));
+      const r = Number(evalExpr(expr.right, analogPins, vars));
+      switch (expr.op) {
+        case 'ADD':
+          return l + r;
+        case 'MINUS':
+          return l - r;
+        case 'MULTIPLY':
+          return l * r;
+        case 'DIVIDE':
+          return Math.abs(r) < 1e-9 ? 0 : Math.round((l / r) * 100) / 100;
+        case 'POWER':
+          return Math.pow(l, r);
+      }
+    }
+    case 'map': {
+      const val = Number(evalExpr(expr.val, analogPins, vars));
+      const fl = Number(evalExpr(expr.fl, analogPins, vars));
+      const fh = Number(evalExpr(expr.fh, analogPins, vars));
+      const tl = Number(evalExpr(expr.tl, analogPins, vars));
+      const th = Number(evalExpr(expr.th, analogPins, vars));
+      if (Math.abs(fh - fl) < 1e-9) return tl;
+      return Math.trunc(((val - fl) * (th - tl)) / (fh - fl) + tl);
+    }
+    case 'concat': {
+      const l = evalExpr(expr.left, analogPins, vars);
+      const r = evalExpr(expr.right, analogPins, vars);
+      return `${formatRuntimeValue(l)}${formatRuntimeValue(r)}`;
+    }
+    case 'logic_op': {
+      const l = Boolean(evalExpr(expr.left, analogPins, vars));
+      const r = Boolean(evalExpr(expr.right, analogPins, vars));
+      return expr.op === 'OR' ? l || r : l && r;
+    }
+    case 'logic_not':
+      return !Boolean(evalExpr(expr.inner, analogPins, vars));
     case 'compare': {
-      const l = Number(evalExpr(expr.left, analogA0));
-      const r = Number(evalExpr(expr.right, analogA0));
+      const lv = evalExpr(expr.left, analogPins, vars);
+      const rv = evalExpr(expr.right, analogPins, vars);
+      const l = Number(lv);
+      const r = Number(rv);
       switch (expr.op) {
         case 'EQ':
-          return Math.abs(l - r) < 1e-6;
+          return typeof lv === 'string' || typeof rv === 'string'
+            ? String(lv) === String(rv)
+            : Math.abs(l - r) < 1e-6;
         case 'NEQ':
-          return Math.abs(l - r) >= 1e-6;
+          return typeof lv === 'string' || typeof rv === 'string'
+            ? String(lv) !== String(rv)
+            : Math.abs(l - r) >= 1e-6;
         case 'LT':
           return l < r;
         case 'LTE':
@@ -181,6 +302,7 @@ interface ExecFrame {
 export class McuBlocklyRunner {
   private program: CompiledProgram;
   private stack: ExecFrame[] = [];
+  private vars: Record<string, number | boolean | string> = {};
   private waitRemaining = 0;
   private started = false;
   public state: McuRuntimeState;
@@ -200,6 +322,7 @@ export class McuBlocklyRunner {
 
   reset(): void {
     this.stack = [];
+    this.vars = {};
     this.waitRemaining = 0;
     this.started = false;
     this.state = {
@@ -209,10 +332,16 @@ export class McuBlocklyRunner {
   }
 
   /**
-   * Advances program execution by `dt` seconds with the latest A0 reading (0..1023).
-   * Returns true if any digital output pin changed.
+   * Advances program execution by `dt` seconds with the latest A0..A3 readings (0..1023).
+   * Returns true if any digital output pin or LCD line changed.
    */
-  step(dt: number, analogA0: number): boolean {
+  step(dt: number, analogA0: number, analogPins?: AnalogPinReads): boolean {
+    const reads: AnalogPinReads = {
+      a0: analogA0,
+      a1: analogPins?.a1 ?? 0,
+      a2: analogPins?.a2 ?? 0,
+      a3: analogPins?.a3 ?? 0,
+    };
     let changed = false;
 
     if (!this.started) {
@@ -229,7 +358,7 @@ export class McuBlocklyRunner {
     }
 
     let ops = 0;
-    while (ops < 64) {
+    while (ops < 128) {
       ops++;
       if (this.stack.length === 0) {
         if (this.program.forever.length === 0) break;
@@ -248,8 +377,15 @@ export class McuBlocklyRunner {
           this.state.digitalOut[stmt.pin] = stmt.high;
           changed = true;
         }
+      } else if (stmt.kind === 'var_set') {
+        this.vars[stmt.name] = evalExpr(stmt.valueExpr, reads, this.vars);
+      } else if (stmt.kind === 'lcd_clear') {
+        if (this.state.lcdLines[0] !== '' || this.state.lcdLines[1] !== '') {
+          this.state.lcdLines = ['', ''];
+          changed = true;
+        }
       } else if (stmt.kind === 'lcd_print') {
-        const val = String(evalExpr(stmt.textExpr, analogA0)).slice(0, 16);
+        const val = formatRuntimeValue(evalExpr(stmt.textExpr, reads, this.vars)).slice(0, 16);
         if (this.state.lcdLines[stmt.line] !== val) {
           const nextLines: [string, string] = [this.state.lcdLines[0], this.state.lcdLines[1]];
           nextLines[stmt.line] = val;
@@ -260,7 +396,7 @@ export class McuBlocklyRunner {
         this.waitRemaining = stmt.seconds;
         break;
       } else if (stmt.kind === 'if') {
-        const cond = Boolean(evalExpr(stmt.condition, analogA0));
+        const cond = Boolean(evalExpr(stmt.condition, reads, this.vars));
         const branch = cond ? stmt.thenBody : stmt.elseBody;
         if (branch.length > 0) {
           this.stack.push({ stmts: branch, index: 0 });

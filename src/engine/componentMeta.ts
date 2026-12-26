@@ -21,6 +21,7 @@ export type PaletteCategory =
   | 'ac_power'
   | 'ac_loads'
   | 'wireless'
+  | 'hydraulics'
   | 'tools';
 
 export interface ComponentDefinition {
@@ -743,8 +744,10 @@ export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
     pins: [
       { id: 'l', label: 'L', x: -20, y: 60, dirX: 0, dirY: 1 },
       { id: 'n', label: 'N', x: 20, y: 60, dirX: 0, dirY: 1 },
+      { id: 'mech', label: 'TRỤC', x: -64, y: 0, dirX: -1, dirY: 0 },
+      { id: 'p_out', label: 'OUT', x: 64, y: 0, dirX: 1, dirY: 0 },
     ],
-    defaultProperties: { ratedPower: 750, label: 'Motor 1P' },
+    defaultProperties: { ratedPower: 750, motorHead: 'none', mechDiameterMm: 40, label: 'Motor 1P' },
     idPrefix: 'm1p',
   },
   motor_3p: {
@@ -763,8 +766,10 @@ export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
       { id: 'u', label: 'U', x: -40, y: -60, dirX: 0, dirY: -1 },
       { id: 'v', label: 'V', x: 0, y: -60, dirX: 0, dirY: -1 },
       { id: 'w', label: 'W', x: 40, y: -60, dirX: 0, dirY: -1 },
+      { id: 'mech', label: 'TRỤC', x: -72, y: 0, dirX: -1, dirY: 0 },
+      { id: 'p_out', label: 'OUT', x: 72, y: 0, dirX: 1, dirY: 0 },
     ],
-    defaultProperties: { ratedPower: 1500, label: 'Motor 3P' },
+    defaultProperties: { ratedPower: 1500, motorHead: 'none', mechDiameterMm: 60, label: 'Motor 3P' },
     idPrefix: 'm3p',
   },
 
@@ -858,8 +863,10 @@ export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
     pins: [
       { id: 'pos', label: '+', x: -20, y: 60, dirX: 0, dirY: 1 },
       { id: 'neg', label: '-', x: 20, y: 60, dirX: 0, dirY: 1 },
+      { id: 'mech', label: 'TRỤC', x: -56, y: 0, dirX: -1, dirY: 0 },
+      { id: 'p_out', label: 'OUT', x: 56, y: 0, dirX: 1, dirY: 0 },
     ],
-    defaultProperties: { voltage: 9, label: 'Motor DC' },
+    defaultProperties: { voltage: 9, motorHead: 'none', mechDiameterMm: 40, label: 'Motor DC' },
     idPrefix: 'mdc',
   },
   buzzer: {
@@ -879,6 +886,24 @@ export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
     ],
     defaultProperties: { frequencyHz: 1200, label: 'Buzzer' },
     idPrefix: 'bz',
+  },
+  speaker: {
+    type: 'speaker',
+    name: 'Loa (Bass / Mid / Treble)',
+    shortName: 'Loa',
+    description: 'Loa điện động chọn được dải tần Bass, Mid hoặc Treble (Web Audio offline).',
+    function: 'Phát âm thanh theo dải tần chọn trong Thuộc tính (Bass 95Hz, Mid 850Hz, Treble 4.2kHz) khi cấp áp ≥ 0.8V. Mô phỏng trở kháng 4Ω/8Ω và công suất định mức.',
+    application: 'Mạch khuếch đại âm thanh, mạch phân tần loa 3 đường tiếng, báo hiệu âm sắc.',
+    keywords: ['loa', 'speaker', 'bass', 'mid', 'treble', 'treb', 'am thanh', 'audio', 'phan tan'],
+    category: 'wireless',
+    width: 92,
+    height: 92,
+    pins: [
+      { id: 'pos', label: '+', x: -20, y: 60, dirX: 0, dirY: 1 },
+      { id: 'neg', label: '-', x: 20, y: 60, dirX: 0, dirY: 1 },
+    ],
+    defaultProperties: { speakerBand: 'mid', impedance: 8, ratedPower: 10, label: 'Loa' },
+    idPrefix: 'spk',
   },
   servo: {
     type: 'servo',
@@ -918,6 +943,85 @@ export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
     ],
     defaultProperties: { distanceCm: 120, label: 'HC-SR04' },
     idPrefix: 'us',
+  },
+  water_tank: {
+    type: 'water_tank',
+    name: 'Bồn chứa nước',
+    shortName: 'Bồn nước',
+    description: 'Bồn chứa tự động tính kích thước (dài × rộng × cao), độ dày thành và áp suất thủy tĩnh.',
+    function: 'Chỉnh thể tích (L) và độ cao đặt bồn (m); nối ống từ bơm vào cổng IN và từ cổng OUT ra van/péc tưới.',
+    application: 'Hệ thống bơm nước sinh hoạt, tưới tiêu tự động, tháp nước công nghiệp.',
+    keywords: ['bon nuoc', 'tank', 'chua nuoc', 'thuy luc', 'the tich', 'bom'],
+    category: 'hydraulics',
+    width: 112,
+    height: 116,
+    pins: [
+      { id: 'in', label: 'IN', x: -64, y: -32, dirX: -1, dirY: 0 },
+      { id: 'out', label: 'OUT', x: 64, y: 36, dirX: 1, dirY: 0 },
+    ],
+    defaultProperties: { tankVolumeLiters: 1000, tankElevationM: 4, waterLevelPct: 70, label: 'Bồn 1000L' },
+    idPrefix: 'tk',
+  },
+  solenoid_valve: {
+    type: 'solenoid_valve',
+    name: 'Van điện từ (Solenoid Valve)',
+    shortName: 'Van điện từ',
+    description: 'Đóng/mở dòng nước tự động bằng cuộn hút điện (24V DC hoặc 220V AC).',
+    function: 'Nối dây điện vào 2 chân cuộn hút A1–A2; nối đường ống nước vào IN–OUT. Khi có điện áp định mức, van mở cho nước qua.',
+    application: 'Tưới tự động hẹn giờ/PLC, máy lọc nước, cấp nước máy giặt.',
+    keywords: ['van dien tu', 'solenoid', 'valve', 'tuoi', 'nuoc', 'ong'],
+    category: 'hydraulics',
+    width: 96,
+    height: 82,
+    pins: [
+      { id: 'a1', label: 'A1', x: -16, y: -56, dirX: 0, dirY: -1 },
+      { id: 'a2', label: 'A2', x: 16, y: -56, dirX: 0, dirY: -1 },
+      { id: 'in', label: 'IN', x: -56, y: 12, dirX: -1, dirY: 0 },
+      { id: 'out', label: 'OUT', x: 56, y: 12, dirX: 1, dirY: 0 },
+    ],
+    defaultProperties: { coilVoltage: 24, valveOrificeMm: 15, maxPressureBar: 10, label: 'Van ĐT' },
+    idPrefix: 'sv',
+  },
+  sprinkler_valve: {
+    type: 'sprinkler_valve',
+    name: 'Van cơ & Péc tưới phun',
+    shortName: 'Péc tưới',
+    description: 'Chỉnh độ mở van cơ (%), đường kính lỗ péc (mm) và số đầu phun để tính lưu lượng L/h.',
+    function: 'Tự tính lưu lượng phun (Q = Cd·A·√(2·ΔP/ρ)) theo áp suất nước cấp từ bồn cao hoặc máy bơm.',
+    application: 'Tưới nhỏ giọt, béc phun sương, phun mưa sân vườn và nông nghiệp.',
+    keywords: ['pec tuoi', 'bec phun', 'van co', 'sprinkler', 'tuoi cay', 'luu luong'],
+    category: 'hydraulics',
+    width: 92,
+    height: 84,
+    pins: [
+      { id: 'in', label: 'IN', x: -56, y: 16, dirX: -1, dirY: 0 },
+    ],
+    defaultProperties: { valveOpenPct: 100, nozzleOrificeMm: 2.5, nozzleCount: 1, maxPressureBar: 6, label: 'Péc tưới' },
+    idPrefix: 'pr',
+  },
+  mech_rotor: {
+    type: 'mech_rotor',
+    name: 'Bộ truyền chuyển động (Trục / Puly / Bánh răng / Bánh đà / Quạt)',
+    shortName: 'Truyền động',
+    description: 'Một linh kiện cơ khí đa năng: đổi tham số để dùng làm trục nối, puly dây đai, bánh răng ăn khớp, bánh đà hoặc cánh quạt.',
+    function: 'Nối cổng TRỤC màu vàng đồng từ động cơ để kéo dây đai/xích/bánh răng, tự tính RPM, chiều quay, tỷ số truyền và mô-men xoắn.',
+    application: 'Hộp giảm tốc, quạt làm mát, máy bơm dẫn động curoa, băng tải và cơ cấu quán tính.',
+    keywords: ['co khi', 'puly', 'pulley', 'banh rang', 'gear', 'truc', 'shaft', 'banh da', 'flywheel', 'canh quat', 'fan', 'curoa', 'day dai', 'xich'],
+    category: 'hydraulics',
+    width: 96,
+    height: 96,
+    pins: [
+      { id: 'mech', label: 'IN', x: -56, y: 0, dirX: -1, dirY: 0 },
+      { id: 'mech_out', label: 'OUT', x: 56, y: 0, dirX: 1, dirY: 0 },
+    ],
+    defaultProperties: {
+      mechKind: 'pulley',
+      mechDiameterMm: 80,
+      mechTeeth: 24,
+      mechLoadNm: 0.5,
+      label: 'Puly Ø80',
+    },
+    idPrefix: 'mr',
   },
 } as Record<ComponentType, ComponentDefinition>;
 
@@ -975,6 +1079,7 @@ export const PALETTE_GROUPS: Array<{
       'motor_dc',
       'servo',
       'buzzer',
+      'speaker',
       'led_7seg',
       'led_matrix_custom',
       'lcd_16x2',
@@ -1061,6 +1166,16 @@ export const PALETTE_GROUPS: Array<{
       'motor_3p',
       'rf_tx',
       'rf_rx',
+    ],
+  },
+  {
+    id: 'hydraulics',
+    title: '10. Thủy lực & Cơ khí',
+    items: [
+      'water_tank',
+      'solenoid_valve',
+      'sprinkler_valve',
+      'mech_rotor',
     ],
   },
 ];

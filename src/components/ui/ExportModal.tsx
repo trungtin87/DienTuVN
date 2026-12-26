@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   Copy,
@@ -8,17 +9,26 @@ import {
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
+  Maximize2,
+  Printer,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import type { CircuitProject } from '../../engine/types';
 import {
   buildCircuitBom,
+  DEFAULT_EXPORT_OPTIONS,
   exportBomCsvFile,
   exportBomJsonFile,
   exportBomReportFile,
   exportCanvasPngFile,
   exportCanvasSvgFile,
   formatBomMarkdown,
+  printCircuitDiagram,
+  renderExportCanvasBundle,
+  type CircuitExportOptions,
+  type ExportTheme,
+  type RenderedExportBundle,
 } from '../../utils/exportCircuit';
 import { exportProjectToFile } from '../../utils/storage';
 
@@ -33,15 +43,61 @@ interface ExportModalProps {
 export const ExportModal: React.FC<ExportModalProps> = ({
   open,
   project,
-  isDark,
   onClose,
   onNotify,
 }) => {
+  const [activeTab, setActiveTab] = useState<'preview' | 'bom'>('preview');
+  const [options, setOptions] = useState<CircuitExportOptions>(DEFAULT_EXPORT_OPTIONS);
+  const [previewZoom, setPreviewZoom] = useState<'fit' | number>('fit');
+  const [preview, setPreview] = useState<RenderedExportBundle | null>(null);
+  const [rendering, setRendering] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [pngNotice, setPngNotice] = useState<{ tone: 'info' | 'warning'; text: string } | null>(null);
+
   const report = useMemo(() => (open ? buildCircuitBom(project) : null), [open, project]);
 
+  // Mỗi khi mở modal, luôn mặc định Giao diện Sáng để in/xuất rõ nét nhất
+  useEffect(() => {
+    if (open) {
+      setOptions(DEFAULT_EXPORT_OPTIONS);
+      setPreviewZoom('fit');
+      setPngNotice(null);
+    }
+  }, [open]);
+
+  // Render bản xem trước trực tiếp (chính xác 100% với file sẽ xuất ra)
+  useEffect(() => {
+    if (!open || activeTab !== 'preview') return;
+    let cancelled = false;
+    setRendering(true);
+
+    const timer = window.setTimeout(async () => {
+      const bundle = await renderExportCanvasBundle(project, options);
+      if (cancelled) return;
+      setPreview(bundle);
+      setRendering(false);
+      if (bundle?.qrExceeded) {
+        setPngNotice({
+          tone: 'warning',
+          text: `Mạch hơi lớn (${bundle.payloadBytes} byte > 2953 byte) nên vượt quá 1 mã QR. File PNG vẫn nhúng đủ dữ liệu mạch bên trong để mở lại.`,
+        });
+      } else {
+        setPngNotice(null);
+      }
+    }, 60);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, activeTab, project, options]);
+
   if (!open || !report) return null;
+
+  const updateOpt = <K extends keyof CircuitExportOptions>(key: K, val: CircuitExportOptions[K]) => {
+    setOptions((prev) => ({ ...prev, [key]: val }));
+  };
 
   const handleCopyBom = async () => {
     try {
@@ -55,121 +111,306 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleExportSvg = () => {
-    const ok = exportCanvasSvgFile(project.project_name, isDark);
-    onNotify(ok ? 'Đã xuất ảnh sơ đồ SVG.' : 'Không tìm thấy vùng vẽ SVG.', ok ? 'success' : 'error');
+    const ok = exportCanvasSvgFile(project.project_name, options, project);
+    onNotify(ok ? 'Đã tải sơ đồ vector SVG sắc nét.' : 'Không tìm thấy vùng vẽ SVG.', ok ? 'success' : 'error');
   };
 
   const handleExportPng = async () => {
-    const res = await exportCanvasPngFile(project, isDark);
+    const res = await exportCanvasPngFile(project, options);
     if (!res.ok) {
       onNotify('Không thể xuất ảnh PNG.', 'error');
       return;
     }
     if (res.qrExceeded) {
-      const msg = `Mạch hơi lớn (${res.payloadBytes} byte > 2953 byte) nên vượt quá 1 mã QR. Ảnh PNG vẫn đã nhúng đầy đủ dữ liệu mạch bên trong file (metadata) để nhập lại bình thường!`;
-      setPngNotice({ tone: 'warning', text: msg });
-      onNotify('Đã xuất PNG kèm dữ liệu mạch (vượt dung lượng 1 mã QR).', 'info');
+      setPngNotice({
+        tone: 'warning',
+        text: `Mạch hơi lớn (${res.payloadBytes} byte > 2953 byte) nên vượt quá 1 mã QR. Ảnh PNG vẫn đã nhúng đầy đủ dữ liệu gốc để mở lại.`,
+      });
+      onNotify('Đã tải PNG kèm dữ liệu mạch (vượt dung lượng 1 QR).', 'info');
     } else if (res.qrEmbedded) {
       setPngNotice({
         tone: 'info',
-        text: `Đã xuất PNG kèm mã QR và dữ liệu gốc (${res.payloadBytes} byte). Bạn có thể chọn chính ảnh PNG này ở nút Nhập để mở lại mạch.`,
+        text: `Đã xuất PNG kèm mã QR tách biệt ở lề dưới (${res.payloadBytes} byte). Chọn lại chính ảnh này ở nút Nhập để mở lại mạch.`,
       });
-      onNotify('Đã xuất ảnh PNG kèm mã QR & dữ liệu mạch!', 'success');
+      onNotify('Đã tải ảnh PNG kèm mã QR & dữ liệu mạch!', 'success');
     } else {
-      onNotify('Đã xuất ảnh PNG kèm dữ liệu mạch.', 'success');
+      onNotify('Đã tải ảnh PNG độ nét cao.', 'success');
     }
   };
 
-  return (
+  const handlePrint = async () => {
+    setPrinting(true);
+    try {
+      const ok = await printCircuitDiagram(project, options);
+      if (!ok) onNotify('Không thể chuẩn bị bản in.', 'error');
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const themeOptions: Array<{ id: ExportTheme; label: string }> = [
+    { id: 'light', label: 'Sáng' },
+    { id: 'dark', label: 'Tối' },
+    { id: 'transparent', label: 'Trong suốt' },
+  ];
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/55 p-2.5 sm:p-4 backdrop-blur-[2px]"
       onMouseDown={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Xuất mạch và danh sách linh kiện"
+      aria-label="Xem trước khi xuất và in sơ đồ mạch"
     >
       <div
-        className="w-full max-w-2xl overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+        className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Xuất mạch & danh sách linh kiện (BOM)
-            </h2>
-            <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {project.project_name}
-            </p>
+        {/* Header kèm 2 tab gọn: Xem trước ảnh / Danh sách linh kiện (BOM) */}
+        <div className="flex shrink-0 flex-col gap-2 border-b border-slate-200 px-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5 py-2.5 sm:py-3 dark:border-slate-800">
+          <div className="flex items-start sm:items-center justify-between gap-2 min-w-0">
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                Xem trước khi xuất / In sơ đồ
+              </h2>
+              <p className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {project.project_name}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="shrink-0 sm:hidden rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+              aria-label="Đóng hộp xuất"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
-            aria-label="Đóng hộp xuất"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <div
+              role="tablist"
+              className="grid flex-1 grid-cols-2 sm:flex sm:flex-none items-center gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'preview'}
+                onClick={() => setActiveTab('preview')}
+                className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                  activeTab === 'preview'
+                    ? 'bg-white text-sky-700 shadow-sm dark:bg-slate-900 dark:text-sky-300'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                Ảnh & In
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'bom'}
+                onClick={() => setActiveTab('bom')}
+                className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                  activeTab === 'bom'
+                    ? 'bg-white text-sky-700 shadow-sm dark:bg-slate-900 dark:text-sky-300'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                BOM ({report.totalParts})
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="hidden sm:inline-flex shrink-0 rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+              aria-label="Đóng hộp xuất"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        <div className="max-h-[75vh] overflow-y-auto p-5 space-y-4">
-          {/* Summary counts */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
-              <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Tổng linh kiện</p>
-              <p className="font-mono text-base font-bold text-slate-900 dark:text-white">{report.totalParts}</p>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
-              <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Chủng loại</p>
-              <p className="font-mono text-base font-bold text-sky-600 dark:text-sky-400">{report.uniqueTypes}</p>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
-              <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Đoạn dây</p>
-              <p className="font-mono text-base font-bold text-emerald-600 dark:text-emerald-400">{report.totalWires}</p>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
-              <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Nút nối điện</p>
-              <p className="font-mono text-base font-bold text-indigo-600 dark:text-indigo-400">{report.junctionCount}</p>
-            </div>
-          </div>
-
-          {/* Export action groups */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800 space-y-2">
-              <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">Xuất mạch thiết kế</p>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    exportProjectToFile(project);
-                    onNotify('Đã xuất file mạch JSON.', 'success');
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 cursor-pointer"
-                >
-                  <FileJson className="h-3.5 w-3.5" />
-                  <span>Mạch .JSON</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportSvg}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                >
-                  <FileCode className="h-3.5 w-3.5" />
-                  <span>Ảnh .SVG</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportPng}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                  title="Xuất ảnh PNG có nhúng mã QR và dữ liệu mạch để mở lại"
-                >
-                  <ImageIcon className="h-3.5 w-3.5" />
-                  <span>PNG + QR</span>
-                </button>
+        {/* Nội dung chính */}
+        {activeTab === 'preview' ? (
+          <div className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
+            {/* Cột trái: Khung xem trước trực tiếp (Live Preview) */}
+            <div className="flex shrink-0 lg:shrink lg:flex-1 min-h-[240px] sm:min-h-[300px] lg:min-h-0 flex-col bg-slate-100 dark:bg-slate-950 lg:overflow-hidden">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white/80 px-3 py-2 text-[11px] dark:border-slate-800 dark:bg-slate-900/80">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewZoom('fit')}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium cursor-pointer ${
+                      previewZoom === 'fit'
+                        ? 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                    <span>Vừa khít</span>
+                  </button>
+                  <input
+                    type="range"
+                    min={50}
+                    max={200}
+                    step={10}
+                    value={previewZoom === 'fit' ? 100 : previewZoom}
+                    onChange={(e) => setPreviewZoom(Number(e.target.value))}
+                    aria-label="Tỷ lệ xem trước"
+                    className="w-24 sm:w-28 accent-sky-600"
+                  />
+                  <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300 w-10">
+                    {previewZoom === 'fit' ? 'Fit' : `${previewZoom}%`}
+                  </span>
+                </div>
+                <span className="hidden sm:inline font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                  {preview
+                    ? `${preview.pixelWidth} × ${preview.pixelHeight} px @ ${options.pngScale}x`
+                    : 'Đang tính...'}
+                </span>
               </div>
+
+              <div
+                className={`relative flex flex-1 max-h-[42vh] lg:max-h-none items-center justify-center overflow-auto p-3 sm:p-4 ${
+                  options.theme === 'transparent' ? 'export-checkerboard' : ''
+                }`}
+              >
+                {rendering && !preview && (
+                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                    <span>Đang tạo bản xem trước...</span>
+                  </div>
+                )}
+                {preview && (
+                  <img
+                    src={preview.dataUrl}
+                    alt="Xem trước sơ đồ mạch sẽ xuất"
+                    data-testid="export-preview-image"
+                    style={
+                      previewZoom === 'fit'
+                        ? { maxWidth: '100%', maxHeight: '100%', width: 'auto', height: 'auto' }
+                        : {
+                            width: `${Math.round((preview.width * previewZoom) / 100)}px`,
+                            maxWidth: 'none',
+                            height: 'auto',
+                          }
+                    }
+                    className={`rounded-md shadow-md transition-opacity ${
+                      rendering ? 'opacity-65' : 'opacity-100'
+                    } ${options.theme === 'transparent' ? '' : 'border border-slate-200 dark:border-slate-700'}`}
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Cột phải: Tùy chọn xuất & nút hành động */}
+            <div className="flex w-full shrink-0 flex-col gap-3.5 sm:gap-4 lg:overflow-y-auto border-t lg:w-72 lg:border-l lg:border-t-0 border-slate-200 bg-white p-3.5 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+              {/* Chọn nền xuất (Mặc định Sáng) */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Màu nền xuất
+                </p>
+                <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+                  {themeOptions.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => updateOpt('theme', t.id)}
+                      data-testid={`export-theme-${t.id}`}
+                      aria-pressed={options.theme === t.id}
+                      className={`rounded-md px-1.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        options.theme === t.id
+                          ? 'bg-white text-sky-700 shadow-sm dark:bg-slate-900 dark:text-sky-300'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Độ phân giải PNG */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Độ nét ảnh PNG
+                </p>
+                <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+                  {([1, 2, 3] as const).map((sc) => (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() => updateOpt('pngScale', sc)}
+                      aria-pressed={options.pngScale === sc}
+                      className={`rounded-md py-1 text-xs font-mono font-semibold cursor-pointer ${
+                        options.pngScale === sc
+                          ? 'bg-white text-sky-700 shadow-sm dark:bg-slate-900 dark:text-sky-300'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {sc}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Căn lề Padding */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Căn lề
+                  </span>
+                  <span className="font-mono text-slate-700 dark:text-slate-200">{options.padding} px</span>
+                </div>
+                <input
+                  type="range"
+                  min={16}
+                  max={96}
+                  step={4}
+                  value={options.padding}
+                  onChange={(e) => updateOpt('padding', Number(e.target.value))}
+                  aria-label="Căn lề sơ đồ"
+                  className="w-full accent-sky-600"
+                />
+              </div>
+
+              {/* Tùy chọn hiển thị */}
+              <div className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Hiển thị khi xuất
+                </p>
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={options.showGrid}
+                    onChange={(e) => updateOpt('showGrid', e.target.checked)}
+                    className="accent-sky-600"
+                  />
+                  <span>Lưới nền</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={options.showDesignators}
+                    onChange={(e) => updateOpt('showDesignators', e.target.checked)}
+                    className="accent-sky-600"
+                  />
+                  <span>Nhãn ký hiệu PCB (R1, U1...)</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={options.includeQr}
+                    onChange={(e) => updateOpt('includeQr', e.target.checked)}
+                    className="accent-sky-600"
+                  />
+                  <span>Mã QR dữ liệu JSON (lề dưới)</span>
+                </label>
+              </div>
+
               {pngNotice && (
                 <p
                   role="status"
-                  className={`rounded-md px-2.5 py-1.5 text-[11px] leading-snug ${
+                  className={`rounded-md px-2.5 py-2 text-[11px] leading-snug ${
                     pngNotice.tone === 'warning'
                       ? 'border border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
                       : 'border border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200'
@@ -178,96 +419,155 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   {pngNotice.text}
                 </p>
               )}
-            </div>
 
-            <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800 space-y-2">
-              <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">Xuất danh sách linh kiện (BOM)</p>
-              <div className="flex flex-wrap gap-1.5">
+              {/* Các nút hành động chính */}
+              <div className="mt-auto space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
                 <button
                   type="button"
-                  onClick={() => {
-                    exportBomCsvFile(project);
-                    onNotify('Đã xuất file Excel/CSV linh kiện.', 'success');
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                  onClick={handleExportPng}
+                  data-testid="btn-download-png"
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-sky-600 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-700 cursor-pointer"
                 >
-                  <FileSpreadsheet className="h-3.5 w-3.5" />
-                  <span>BOM .CSV</span>
+                  <ImageIcon className="h-4 w-4" />
+                  <span>Tải PNG {options.includeQr ? '+ QR' : ''}</span>
                 </button>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleExportSvg}
+                    data-testid="btn-download-svg"
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    <FileCode className="h-3.5 w-3.5" />
+                    <span>Tải SVG</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrint}
+                    disabled={printing}
+                    data-testid="btn-print-diagram"
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 cursor-pointer"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    <span>In trực tiếp</span>
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
-                    exportBomJsonFile(project);
-                    onNotify('Đã xuất file BOM JSON.', 'success');
+                    exportProjectToFile(project);
+                    onNotify('Đã xuất file mạch JSON.', 'success');
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>BOM .JSON</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    exportBomReportFile(project);
-                    onNotify('Đã xuất báo cáo mạch & linh kiện (.md).', 'success');
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  <span>Báo cáo .MD</span>
+                  <FileJson className="h-3.5 w-3.5" />
+                  <span>Tải file gốc .JSON</span>
                 </button>
               </div>
             </div>
           </div>
+        ) : (
+          /* Tab 2: Danh sách linh kiện (BOM) & Xuất báo cáo */
+          <div className="max-h-[75vh] overflow-y-auto p-5 space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Tổng linh kiện</p>
+                <p className="font-mono text-base font-bold text-slate-900 dark:text-white">{report.totalParts}</p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Chủng loại</p>
+                <p className="font-mono text-base font-bold text-sky-600 dark:text-sky-400">{report.uniqueTypes}</p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Đoạn dây</p>
+                <p className="font-mono text-base font-bold text-emerald-600 dark:text-emerald-400">{report.totalWires}</p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Nút nối điện</p>
+                <p className="font-mono text-base font-bold text-indigo-600 dark:text-indigo-400">{report.junctionCount}</p>
+              </div>
+            </div>
 
-          {/* Live BOM table preview */}
-          <div className="rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/60">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Xem trước danh sách linh kiện trong mạch
-              </span>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  exportBomCsvFile(project);
+                  onNotify('Đã xuất file Excel/CSV linh kiện.', 'success');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span>BOM .CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  exportBomJsonFile(project);
+                  onNotify('Đã xuất file BOM JSON.', 'success');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>BOM .JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  exportBomReportFile(project);
+                  onNotify('Đã xuất báo cáo mạch & linh kiện (.md).', 'success');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>Báo cáo .MD</span>
+              </button>
               <button
                 type="button"
                 onClick={handleCopyBom}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                className="ml-auto inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
               >
-                {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                <span>{copied ? 'Đã chép' : 'Sao chép'}</span>
+                {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copied ? 'Đã chép' : 'Sao chép MD'}</span>
               </button>
             </div>
-            {report.items.length === 0 ? (
-              <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                Chưa có linh kiện nào trong mạch thiết kế.
-              </p>
-            ) : (
-              <div className="max-h-56 overflow-y-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 bg-slate-100 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                    <tr>
-                      <th className="px-3 py-1.5 font-semibold w-10">#</th>
-                      <th className="px-3 py-1.5 font-semibold">Tên linh kiện</th>
-                      <th className="px-3 py-1.5 font-semibold">Thông số</th>
-                      <th className="px-3 py-1.5 font-semibold text-right w-12">SL</th>
-                      <th className="px-3 py-1.5 font-semibold">Mã ID</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {report.items.map((item) => (
-                      <tr key={`${item.type}-${item.spec}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="px-3 py-1.5 font-mono text-slate-400">{item.index}</td>
-                        <td className="px-3 py-1.5 font-medium text-slate-800 dark:text-slate-100">{item.name}</td>
-                        <td className="px-3 py-1.5 font-mono text-[11px] text-slate-600 dark:text-slate-300">{item.spec}</td>
-                        <td className="px-3 py-1.5 font-mono font-semibold text-right text-slate-900 dark:text-white">{item.quantity}</td>
-                        <td className="px-3 py-1.5 font-mono text-[10.5px] text-slate-500 dark:text-slate-400">{item.ids.join(', ')}</td>
+
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+              {report.items.length === 0 ? (
+                <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                  Chưa có linh kiện nào trong mạch thiết kế.
+                </p>
+              ) : (
+                <div className="max-h-64 overflow-y-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-slate-100 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      <tr>
+                        <th className="px-3 py-1.5 font-semibold w-10">#</th>
+                        <th className="px-3 py-1.5 font-semibold">Tên linh kiện</th>
+                        <th className="px-3 py-1.5 font-semibold">Thông số</th>
+                        <th className="px-3 py-1.5 font-semibold text-right w-12">SL</th>
+                        <th className="px-3 py-1.5 font-semibold">Mã ID</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {report.items.map((item) => (
+                        <tr key={`${item.type}-${item.spec}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="px-3 py-1.5 font-mono text-slate-400">{item.index}</td>
+                          <td className="px-3 py-1.5 font-medium text-slate-800 dark:text-slate-100">{item.name}</td>
+                          <td className="px-3 py-1.5 font-mono text-[11px] text-slate-600 dark:text-slate-300">{item.spec}</td>
+                          <td className="px-3 py-1.5 font-mono font-semibold text-right text-slate-900 dark:text-white">{item.quantity}</td>
+                          <td className="px-3 py-1.5 font-mono text-[10.5px] text-slate-500 dark:text-slate-400">{item.ids.join(', ')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

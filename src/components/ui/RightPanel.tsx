@@ -43,19 +43,38 @@ import {
   FUSE_CURRENT_OPTIONS,
   getDefaultRatedPower,
   getNtcResistance,
+  getTemperatureColor,
   getWireAmpacity,
   RESISTOR_POWER_OPTIONS,
   SMD_SUPPORTED_TYPES,
+  SPEAKER_BAND_SPECS,
   WIRE_GAUGE_OPTIONS,
   ZENER_VOLTAGE_OPTIONS,
 } from '../../engine/physics';
+import {
+  computePipeRatedPressureBar,
+  computeTankDimensions,
+  PIPE_DIAMETER_OPTIONS,
+  PIPE_MATERIAL_SPECS,
+  PIPE_WALL_OPTIONS,
+} from '../../engine/hydraulics';
+import {
+  BELT_TYPE_SPECS,
+  computeRotorInertiaKgM2,
+  MECH_KIND_SPECS,
+} from '../../engine/mechanics';
 import { CIRCUIT_PRESETS } from '../../engine/presets';
 import type {
+  BeltType,
   ComponentType,
   LedColor,
   McuDigitalPin,
+  MechKind,
+  MotorHeadType,
   MotorPoles,
   MountStyle,
+  PipeMaterial,
+  SpeakerBand,
   WireGauge,
   WirelessProtocol,
 } from '../../engine/types';
@@ -412,6 +431,16 @@ const MiniPartIcon: React.FC<{ type: ComponentType }> = ({ type }) => {
           <line x1="25" y1="31" x2="25" y2="36" stroke="#64748b" strokeWidth="2" />
         </svg>
       );
+    case 'speaker':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="8" y="6" width="24" height="27" rx="4" fill="#1e293b" stroke="#475569" strokeWidth="1.5" />
+          <circle cx="20" cy="19" r="8.5" fill="#334155" stroke="#94a3b8" strokeWidth="1.2" />
+          <circle cx="20" cy="19" r="3.2" fill="#0f172a" />
+          <line x1="15" y1="33" x2="15" y2="37" stroke="#ef4444" strokeWidth="2" />
+          <line x1="25" y1="33" x2="25" y2="37" stroke="#64748b" strokeWidth="2" />
+        </svg>
+      );
     case 'servo':
       return (
         <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
@@ -426,6 +455,45 @@ const MiniPartIcon: React.FC<{ type: ComponentType }> = ({ type }) => {
           <rect x="4" y="11" width="32" height="18" rx="3" fill="#0369a1" stroke="#075985" strokeWidth="1.5" />
           <circle cx="13" cy="20" r="6" fill="#cbd5e1" stroke="#475569" strokeWidth="1.5" />
           <circle cx="27" cy="20" r="6" fill="#cbd5e1" stroke="#475569" strokeWidth="1.5" />
+        </svg>
+      );
+    case 'water_tank':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="9" y="8" width="22" height="26" rx="3" fill="#e0f2fe" stroke="#0369a1" strokeWidth="1.8" />
+          <rect x="10.5" y="18" width="19" height="14.5" rx="1.5" fill="#0284c7" fillOpacity="0.82" />
+          <line x1="9" y1="18" x2="31" y2="18" stroke="#bae6fd" strokeWidth="1.2" />
+          <line x1="4" y1="13" x2="9" y2="13" stroke="#0284c7" strokeWidth="2.4" />
+          <line x1="31" y1="29" x2="36" y2="29" stroke="#0284c7" strokeWidth="2.4" />
+        </svg>
+      );
+    case 'solenoid_valve':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="13" y="7" width="14" height="9" rx="1.5" fill="#0f172a" stroke="#475569" strokeWidth="1.3" />
+          <line x1="20" y1="16" x2="20" y2="24" stroke="#64748b" strokeWidth="2" />
+          <polygon points="9,18 20,24 9,30" fill="#0284c7" stroke="#075985" strokeWidth="1.4" />
+          <polygon points="31,18 20,24 31,30" fill="#0284c7" stroke="#075985" strokeWidth="1.4" />
+          <line x1="4" y1="24" x2="9" y2="24" stroke="#0284c7" strokeWidth="2.2" />
+          <line x1="31" y1="24" x2="36" y2="24" stroke="#0284c7" strokeWidth="2.2" />
+        </svg>
+      );
+    case 'sprinkler_valve':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="6" y1="28" x2="22" y2="28" stroke="#0284c7" strokeWidth="2.6" />
+          <line x1="22" y1="28" x2="22" y2="16" stroke="#475569" strokeWidth="3.2" strokeLinecap="round" />
+          <rect x="16" y="21" width="12" height="4" rx="1.5" fill="#dc2626" />
+          <path d="M22 15 L31 8 M22 15 L34 15 M22 15 L31 22" stroke="#38bdf8" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'mech_rotor':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <circle cx="20" cy="20" r="11" fill="#334155" stroke="#d97706" strokeWidth="3" />
+          <line x1="20" y1="9" x2="20" y2="31" stroke="#94a3b8" strokeWidth="2" />
+          <line x1="9" y1="20" x2="31" y2="20" stroke="#94a3b8" strokeWidth="2" />
+          <circle cx="20" cy="20" r="4" fill="#0f172a" stroke="#fbbf24" strokeWidth="1.5" />
         </svg>
       );
     default:
@@ -471,6 +539,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     setComponentScale,
     groupSelectedComponents,
     ungroupComponents,
+    scaleGroup,
     saveGroupTemplate,
     saveProjectToLibrary,
     insertGroupTemplate,
@@ -481,6 +550,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     deleteSelected,
     updateWireColor,
     updateWireGauge,
+    updatePipeProps,
+    updateBeltProps,
     updateWireWaypoints,
     insertJunctionOnWire,
     replaceComponent,
@@ -876,6 +947,289 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     }
 
     if (selectedWire) {
+      if (selectedWire.kind === 'belt') {
+        const bType: BeltType = selectedWire.beltType ?? 'belt';
+        const crossed = Boolean(selectedWire.beltCrossed);
+        return (
+          <div className="space-y-4">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-amber-700 dark:text-amber-300">
+                  Liên kết truyền động cơ khí
+                </h3>
+                <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  {selectedWire.from.componentId}:{selectedWire.from.pin} → {selectedWire.to.componentId}:{selectedWire.to.pin}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={deleteSelected}
+                className="rounded-lg p-1.5 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50 cursor-pointer"
+                aria-label="Xóa liên kết cơ khí"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Kiểu truyền động</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['belt', 'chain', 'gear_mesh', 'shaft_link'] as BeltType[]).map((bt) => (
+                  <button
+                    key={bt}
+                    type="button"
+                    onClick={() => updateBeltProps(selectedWire.id, { beltType: bt })}
+                    className={`rounded-md border py-1.5 px-2 text-[11px] font-semibold cursor-pointer ${
+                      bType === bt
+                        ? 'border-amber-600 bg-amber-50 text-amber-800 dark:border-amber-500 dark:bg-amber-950/60 dark:text-amber-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {BELT_TYPE_SPECS[bt].label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {bType === 'belt' && (
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-amber-200 bg-amber-50/60 px-2.5 py-2 text-[11.5px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                <span>Đai bắt chéo (đảo chiều quay)</span>
+                <input
+                  type="checkbox"
+                  checked={crossed}
+                  onChange={(e) => updateBeltProps(selectedWire.id, { beltCrossed: e.target.checked })}
+                  className="h-4 w-4 rounded accent-amber-600"
+                />
+              </label>
+            )}
+
+            <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 font-mono text-[11px] tabular-nums space-y-1 dark:border-amber-900/60 dark:bg-amber-950/30">
+              <div className="flex justify-between">
+                <span className="text-slate-600 dark:text-slate-400">Hiệu suất truyền:</span>
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {Math.round(BELT_TYPE_SPECS[bType].efficiency * 100)}%
+                </span>
+              </div>
+              {isSimulating && simWire && (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600 dark:text-slate-400">Tỷ số truyền:</span>
+                    <span className="font-semibold text-amber-800 dark:text-amber-300">
+                      {(simWire.mechRatio ?? 1).toFixed(2)}×
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600 dark:text-slate-400">Tốc độ đầu ra:</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {simWire.mechRpm ?? 0} RPM {simWire.mechReversed ? '(Đảo chiều)' : ''}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600 dark:text-slate-400">Mô-men truyền:</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {(simWire.mechTorqueNm ?? 0).toFixed(2)} Nm
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {selectedWire.waypoints && selectedWire.waypoints.length > 0 && (
+              <button
+                type="button"
+                onClick={() => updateWireWaypoints(selectedWire.id, undefined, true)}
+                className="w-full rounded-lg border border-slate-200 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Tự động xếp dây đai
+              </button>
+            )}
+          </div>
+        );
+      }
+
+      if (selectedWire.kind === 'pipe') {
+        const mat: PipeMaterial = selectedWire.pipeMaterial ?? 'pvc';
+        const diaMm = selectedWire.pipeDiameterMm ?? 25;
+        const wallMm = selectedWire.pipeWallMm ?? 2.0;
+        const maxBar =
+          selectedWire.pipeMaxPressureBar ??
+          computePipeRatedPressureBar(diaMm, wallMm, mat);
+        const curBar = simWire?.pressureBar ?? 0;
+        const curFlow = simWire?.flowRateLph ?? 0;
+        const curVel = simWire?.velocityMs ?? 0;
+        const pressurePct = Math.min(200, Math.round((curBar / Math.max(0.5, maxBar)) * 100));
+        const isBurst = Boolean(simWire?.pipeBurst);
+
+        return (
+          <div className="space-y-4">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-sky-800 dark:text-sky-300">
+                  Đường ống nước
+                </h3>
+                <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  {selectedWire.from.componentId}:{selectedWire.from.pin} → {selectedWire.to.componentId}:{selectedWire.to.pin}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={deleteSelected}
+                className="rounded-lg p-1.5 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50 cursor-pointer"
+                aria-label="Xóa đường ống"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+
+            {isBurst && (
+              <div className="rounded-lg border border-red-300 bg-red-50 p-2.5 text-xs text-red-800 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-200 space-y-1">
+                <p className="font-semibold">Cảnh báo quá áp — nứt vỡ ống!</p>
+                <p className="text-[11px] leading-snug">
+                  Áp suất thực tế {curBar.toFixed(1)} bar vượt quá giới hạn chịu lực {maxBar.toFixed(1)} bar. Tăng độ dày thành hoặc đổi vật liệu thép/HDPE dày hơn.
+                </p>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Vật liệu ống</p>
+              <div className="grid grid-cols-3 gap-1">
+                {(['pvc', 'hdpe', 'steel'] as PipeMaterial[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => updatePipeProps(selectedWire.id, { pipeMaterial: m })}
+                    className={`rounded-md border py-1.5 text-[11px] font-semibold cursor-pointer ${
+                      mat === m
+                        ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {m === 'pvc' ? 'PVC' : m === 'hdpe' ? 'HDPE' : 'Thép'}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                {PIPE_MATERIAL_SPECS[mat].label}
+              </p>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-700 dark:text-slate-300">Đường kính ngoài (Ø)</span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  Ø{diaMm} mm
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {PIPE_DIAMETER_OPTIONS.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => updatePipeProps(selectedWire.id, { pipeDiameterMm: d })}
+                    className={`rounded-md border py-1 font-mono text-[10.5px] font-medium cursor-pointer ${
+                      diaMm === d
+                        ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-700 dark:text-slate-300">Độ dày thành ống</span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {wallMm.toFixed(1)} mm
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {PIPE_WALL_OPTIONS.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => updatePipeProps(selectedWire.id, { pipeWallMm: t })}
+                    className={`rounded-md border py-1 font-mono text-[10.5px] font-medium cursor-pointer ${
+                      wallMm === t
+                        ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-2.5 font-mono text-[11px] tabular-nums space-y-1.5 dark:border-sky-900/60 dark:bg-sky-950/30">
+              <div className="flex justify-between">
+                <span className="text-slate-600 dark:text-slate-400">Áp chịu lực (Barlow):</span>
+                <span className="font-semibold text-sky-800 dark:text-sky-300">
+                  {maxBar.toFixed(1)} bar
+                </span>
+              </div>
+              {isSimulating && simWire && (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600 dark:text-slate-400">Áp suất hiện tại:</span>
+                    <span className={`font-semibold ${isBurst ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`}>
+                      {curBar.toFixed(2)} bar ({pressurePct}%)
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                    <div
+                      className={`h-full transition-all ${
+                        isBurst ? 'bg-red-600' : pressurePct > 75 ? 'bg-amber-500' : 'bg-sky-500'
+                      }`}
+                      style={{ width: `${Math.min(100, pressurePct)}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600 dark:text-slate-400">Lưu lượng:</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {curFlow.toFixed(1)} L/h
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600 dark:text-slate-400">Vận tốc dòng:</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {curVel.toFixed(2)} m/s
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div>
+              <ColorPickerControl
+                label="Màu ống"
+                value={selectedWire.color}
+                presets={[
+                  { name: 'Xanh PVC', value: '#0284c7' },
+                  { name: 'Đen HDPE', value: '#0f172a' },
+                  { name: 'Xám thép', value: '#64748b' },
+                  { name: 'Xanh ngọc', value: '#0d9488' },
+                ]}
+                onChange={(hex) => updateWireColor(selectedWire.id, hex)}
+                ariaLabel="Chọn màu ống nước tùy chỉnh"
+              />
+            </div>
+
+            {selectedWire.waypoints && selectedWire.waypoints.length > 0 && (
+              <button
+                type="button"
+                onClick={() => updateWireWaypoints(selectedWire.id, undefined, true)}
+                className="w-full rounded-lg border border-slate-200 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Tự động xếp ống
+              </button>
+            )}
+          </div>
+        );
+      }
+
       const currentGauge = (selectedWire.gaugeMm2 ?? DEFAULT_WIRE_GAUGE) as WireGauge;
       const ampacity = getWireAmpacity(currentGauge);
       const loadPct = simWire ? Math.min(200, Math.round((simWire.loadRatio ?? 0) * 100)) : 0;
@@ -1036,6 +1390,17 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   {formatVoltage(simWire.voltage)}
                 </span>
               </div>
+              {simWire.temperatureC !== undefined && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Nhiệt độ dây:</span>
+                  <span
+                    className="font-semibold"
+                    style={{ color: getTemperatureColor(simWire.temperatureC) }}
+                  >
+                    {simWire.temperatureC.toFixed(1)} °C
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -2570,6 +2935,58 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       className="h-4 w-4 rounded accent-red-600"
                     />
                   </label>
+                  <div className="border-t border-slate-200 pt-2.5 dark:border-slate-800 space-y-1.5">
+                    <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Đầu máy gắn trục</p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {([
+                        { id: 'none', label: 'Không' },
+                        { id: 'pump', label: 'Máy bơm' },
+                        { id: 'compressor', label: 'Máy nén' },
+                      ] as Array<{ id: MotorHeadType; label: string }>).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateComponentProperties(selectedComp.id, { motorHead: opt.id })}
+                          className={`rounded-md border py-1.5 text-[10.5px] font-semibold cursor-pointer ${
+                            (props.motorHead ?? 'none') === opt.id
+                              ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                              : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    {(props.motorHead ?? 'none') !== 'none' && isSimulating && simComp && (
+                      <div className="rounded-md border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 font-mono text-[11px] tabular-nums flex justify-between dark:border-sky-900/60 dark:bg-sky-950/30">
+                        <span className="text-slate-600 dark:text-slate-400">
+                          {props.motorHead === 'compressor' ? 'Áp khí:' : 'Cột áp:'}
+                        </span>
+                        <span className="font-semibold text-sky-800 dark:text-sky-300">
+                          {(simComp.pressureBar ?? 0).toFixed(2)} bar · {Math.round(simComp.flowRateLph ?? 0)} L/h
+                        </span>
+                      </div>
+                    )}
+                    <div className="pt-2 space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-medium text-slate-700 dark:text-slate-300">Đường kính puly trục</span>
+                        <span className="font-mono font-semibold text-amber-700 dark:text-amber-400">
+                          Ø{props.mechDiameterMm ?? (selectedComp.type === 'motor_3p' ? 60 : 40)} mm
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={20}
+                        max={160}
+                        step={5}
+                        value={props.mechDiameterMm ?? (selectedComp.type === 'motor_3p' ? 60 : 40)}
+                        onChange={(e) =>
+                          updateComponentProperties(selectedComp.id, { mechDiameterMm: Number(e.target.value) }, false)
+                        }
+                        className="w-full accent-amber-600"
+                      />
+                    </div>
+                  </div>
                 </>
               )}
             </div>
@@ -2747,6 +3164,58 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </strong>
               </p>
             )}
+            <div className="border-t border-slate-200 pt-2.5 dark:border-slate-800 space-y-1.5">
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Đầu máy gắn trục</p>
+              <div className="grid grid-cols-3 gap-1">
+                {([
+                  { id: 'none', label: 'Không' },
+                  { id: 'pump', label: 'Máy bơm' },
+                  { id: 'compressor', label: 'Máy nén' },
+                ] as Array<{ id: MotorHeadType; label: string }>).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updateComponentProperties(selectedComp.id, { motorHead: opt.id })}
+                    className={`rounded-md border py-1.5 text-[10.5px] font-semibold cursor-pointer ${
+                      (props.motorHead ?? 'none') === opt.id
+                        ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              {(props.motorHead ?? 'none') !== 'none' && isSimulating && simComp && (
+                <div className="rounded-md border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 font-mono text-[11px] tabular-nums flex justify-between dark:border-sky-900/60 dark:bg-sky-950/30">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    {props.motorHead === 'compressor' ? 'Áp khí:' : 'Cột áp:'}
+                  </span>
+                  <span className="font-semibold text-sky-800 dark:text-sky-300">
+                    {(simComp.pressureBar ?? 0).toFixed(2)} bar · {Math.round(simComp.flowRateLph ?? 0)} L/h
+                  </span>
+                </div>
+              )}
+              <div className="pt-2 space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-slate-700 dark:text-slate-300">Đường kính puly trục</span>
+                  <span className="font-mono font-semibold text-amber-700 dark:text-amber-400">
+                    Ø{props.mechDiameterMm ?? 40} mm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={20}
+                  max={160}
+                  step={5}
+                  value={props.mechDiameterMm ?? 40}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, { mechDiameterMm: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-amber-600"
+                />
+              </div>
+            </div>
           </div>
         )}
 
@@ -2786,6 +3255,108 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             </button>
           </div>
         )}
+
+        {selectedComp.type === 'speaker' && (() => {
+          const activeBand: SpeakerBand = props.speakerBand ?? 'mid';
+          const activeImpedance = props.impedance ?? 8;
+          const activeRatedW = props.ratedPower ?? 10;
+          const bandOrder: SpeakerBand[] = ['bass', 'mid', 'treble'];
+          return (
+            <div className="space-y-3" data-testid="speaker-inspector">
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Dải tần loa (Crossover)
+                </span>
+                <div className="grid grid-cols-3 gap-1">
+                  {bandOrder.map((bandKey) => {
+                    const spec = SPEAKER_BAND_SPECS[bandKey];
+                    const active = activeBand === bandKey;
+                    return (
+                      <button
+                        key={bandKey}
+                        type="button"
+                        data-testid={`speaker-band-${bandKey}`}
+                        onClick={() => updateComponentProperties(selectedComp.id, { speakerBand: bandKey })}
+                        className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'text-white border-transparent shadow-sm'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                        }`}
+                        style={active ? { backgroundColor: spec.accentColor } : undefined}
+                      >
+                        {spec.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                  {SPEAKER_BAND_SPECS[activeBand].label} · Tần số lọc{' '}
+                  {SPEAKER_BAND_SPECS[activeBand].centerFreqHz >= 1000
+                    ? `${(SPEAKER_BAND_SPECS[activeBand].centerFreqHz / 1000).toFixed(1)} kHz`
+                    : `${SPEAKER_BAND_SPECS[activeBand].centerFreqHz} Hz`}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Trở kháng cuộn loa
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[4, 8].map((ohm) => (
+                    <button
+                      key={ohm}
+                      type="button"
+                      onClick={() => updateComponentProperties(selectedComp.id, { impedance: ohm })}
+                      className={`rounded-lg border py-1.5 font-mono text-xs font-semibold cursor-pointer ${
+                        activeImpedance === ohm
+                          ? 'border-sky-500 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      {ohm} Ω
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="insp-spk-power" className="font-medium text-slate-700 dark:text-slate-300">
+                    Công suất định mức
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {activeRatedW} W
+                  </span>
+                </div>
+                <input
+                  id="insp-spk-power"
+                  type="range"
+                  min={1}
+                  max={50}
+                  step={1}
+                  value={activeRatedW}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, { ratedPower: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-sky-600"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={toggleBuzzerMute}
+                className={`inline-flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-medium cursor-pointer ${
+                  buzzerMuted
+                    ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                }`}
+              >
+                {buzzerMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                <span>{buzzerMuted ? 'Đã tắt âm thanh mô phỏng' : 'Đang bật âm thanh (Web Audio)'}</span>
+              </button>
+            </div>
+          );
+        })()}
 
         {selectedComp.type === 'servo' && (
           <div className="space-y-2">
@@ -2841,6 +3412,420 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             </div>
           </div>
         )}
+
+        {selectedComp.type === 'water_tank' && (() => {
+          const volL = props.tankVolumeLiters ?? 1000;
+          const elevM = props.tankElevationM ?? 4;
+          const levelPct = isSimulating && simComp?.waterLevelPct !== undefined
+            ? simComp.waterLevelPct
+            : (props.waterLevelPct ?? 70);
+          const dims = computeTankDimensions(volL);
+          const pStatic = Math.round(((elevM + (dims.heightCm / 100) * (levelPct / 100)) * 0.0981) * 100) / 100;
+          return (
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="insp-tank-vol" className="font-medium text-slate-700 dark:text-slate-300">
+                    Thể tích bồn (L)
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-sky-700 dark:text-sky-400">
+                    {volL.toLocaleString('vi-VN')} L
+                  </span>
+                </div>
+                <input
+                  id="insp-tank-vol"
+                  type="range"
+                  min={200}
+                  max={10000}
+                  step={100}
+                  value={volL}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, { tankVolumeLiters: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-sky-600"
+                />
+                <div className="grid grid-cols-4 gap-1">
+                  {[500, 1000, 2000, 5000].map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => updateComponentProperties(selectedComp.id, { tankVolumeLiters: v })}
+                      className={`rounded-md border py-1 font-mono text-[10px] font-medium cursor-pointer ${
+                        volL === v
+                          ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {v >= 1000 ? `${v / 1000}m³` : `${v}L`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="insp-tank-elev" className="font-medium text-slate-700 dark:text-slate-300">
+                    Độ cao đặt bồn (m)
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {elevM} m
+                  </span>
+                </div>
+                <input
+                  id="insp-tank-elev"
+                  type="range"
+                  min={0}
+                  max={20}
+                  step={0.5}
+                  value={elevM}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, { tankElevationM: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-sky-600"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="insp-tank-lvl" className="font-medium text-slate-700 dark:text-slate-300">
+                    Mực nước ban đầu (%)
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-sky-700 dark:text-sky-400">
+                    {Math.round(levelPct)}%
+                  </span>
+                </div>
+                <input
+                  id="insp-tank-lvl"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={props.waterLevelPct ?? 70}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, { waterLevelPct: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-sky-600"
+                />
+              </div>
+
+              <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-2.5 font-mono text-[11px] tabular-nums space-y-1 dark:border-sky-900/60 dark:bg-sky-950/30">
+                <div className="flex justify-between">
+                  <span className="text-slate-600 dark:text-slate-400">Dài × Rộng × Cao:</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    {dims.widthCm}×{dims.depthCm}×{dims.heightCm} cm
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600 dark:text-slate-400">Độ dày thành bồn:</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">{dims.wallMm} mm</span>
+                </div>
+                <div className="flex justify-between border-t border-sky-200 pt-1 dark:border-sky-900/60">
+                  <span className="text-slate-600 dark:text-slate-400">Áp thủy tĩnh đáy:</span>
+                  <span className="font-semibold text-sky-800 dark:text-sky-300">{pStatic.toFixed(2)} bar</span>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {selectedComp.type === 'solenoid_valve' && (
+          <div className="space-y-3">
+            <div>
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Điện áp cuộn hút</p>
+              <div className="mt-1.5 grid grid-cols-3 gap-1">
+                {[12, 24, 220].map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => updateComponentProperties(selectedComp.id, { coilVoltage: v })}
+                    className={`rounded-md border py-1.5 font-mono text-[11px] font-semibold cursor-pointer ${
+                      (props.coilVoltage ?? 24) === v
+                        ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {v}V
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <label htmlFor="insp-sv-orifice" className="font-medium text-slate-700 dark:text-slate-300">
+                  Lỗ van (mm)
+                </label>
+                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  Ø{props.valveOrificeMm ?? 15} mm
+                </span>
+              </div>
+              <input
+                id="insp-sv-orifice"
+                type="range"
+                min={6}
+                max={40}
+                value={props.valveOrificeMm ?? 15}
+                onChange={(e) =>
+                  updateComponentProperties(selectedComp.id, { valveOrificeMm: Number(e.target.value) }, false)
+                }
+                className="w-full accent-sky-600"
+              />
+            </div>
+            {isSimulating && simComp && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 font-mono text-[11px] flex justify-between dark:border-slate-700 dark:bg-slate-800/60">
+                <span className="text-slate-500">Trạng thái van:</span>
+                <span className={`font-semibold ${simComp.valveOpen ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'}`}>
+                  {simComp.valveOpen ? `ĐANG MỞ · ${(simComp.pressureBar ?? 0).toFixed(2)} bar` : 'ĐANG ĐÓNG'}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {selectedComp.type === 'sprinkler_valve' && (() => {
+          const openPct = props.valveOpenPct ?? 100;
+          const orificeMm = props.nozzleOrificeMm ?? 2.5;
+          const nozzleCount = props.nozzleCount ?? 1;
+          const curFlow = simComp?.flowRateLph ?? 0;
+          const curBar = simComp?.pressureBar ?? 0;
+          return (
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="insp-sp-open" className="font-medium text-slate-700 dark:text-slate-300">
+                    Độ mở van cơ
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-sky-700 dark:text-sky-400">
+                    {openPct}%
+                  </span>
+                </div>
+                <input
+                  id="insp-sp-open"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={openPct}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, { valveOpenPct: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-sky-600"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="insp-sp-orifice" className="font-medium text-slate-700 dark:text-slate-300">
+                    Đường kính lỗ péc (mm)
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                    Ø{orificeMm.toFixed(1)} mm
+                  </span>
+                </div>
+                <input
+                  id="insp-sp-orifice"
+                  type="range"
+                  min={1.0}
+                  max={8.0}
+                  step={0.5}
+                  value={orificeMm}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, { nozzleOrificeMm: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-sky-600"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="insp-sp-count" className="font-medium text-slate-700 dark:text-slate-300">
+                    Số đầu péc phun
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {nozzleCount} péc
+                  </span>
+                </div>
+                <input
+                  id="insp-sp-count"
+                  type="range"
+                  min={1}
+                  max={12}
+                  value={nozzleCount}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, { nozzleCount: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-sky-600"
+                />
+              </div>
+
+              <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-2.5 font-mono text-[11px] tabular-nums space-y-1 dark:border-sky-900/60 dark:bg-sky-950/30">
+                <div className="flex justify-between">
+                  <span className="text-slate-600 dark:text-slate-400">Áp suất tại péc:</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">{curBar.toFixed(2)} bar</span>
+                </div>
+                <div className="flex justify-between border-t border-sky-200 pt-1 dark:border-sky-900/60">
+                  <span className="text-slate-600 dark:text-slate-400">Lưu lượng phun:</span>
+                  <span className="font-semibold text-sky-800 dark:text-sky-300">
+                    {curFlow.toFixed(1)} L/h
+                  </span>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {selectedComp.type === 'mech_rotor' && (() => {
+          const kind: MechKind = props.mechKind ?? 'pulley';
+          const spec = MECH_KIND_SPECS[kind];
+          const diaMm = props.mechDiameterMm ?? spec.defaultDiameterMm;
+          const teeth = props.mechTeeth ?? spec.defaultTeeth;
+          const loadNm = props.mechLoadNm ?? spec.defaultLoadNm;
+          const inertia = computeRotorInertiaKgM2(selectedComp);
+          return (
+            <div className="space-y-3">
+              <div>
+                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Loại chi tiết cơ khí
+                </p>
+                <div className="mt-1.5 grid grid-cols-5 gap-1">
+                  {(['shaft', 'pulley', 'gear', 'flywheel', 'fan'] as MechKind[]).map((mk) => (
+                    <button
+                      key={mk}
+                      type="button"
+                      onClick={() =>
+                        updateComponentProperties(selectedComp.id, {
+                          mechKind: mk,
+                          mechDiameterMm: MECH_KIND_SPECS[mk].defaultDiameterMm,
+                          mechTeeth: MECH_KIND_SPECS[mk].defaultTeeth || 24,
+                          mechLoadNm: MECH_KIND_SPECS[mk].defaultLoadNm,
+                        })
+                      }
+                      className={`rounded-md border py-1.5 text-[10px] font-semibold cursor-pointer ${
+                        kind === mk
+                          ? 'border-amber-600 bg-amber-50 text-amber-800 dark:border-amber-500 dark:bg-amber-950/60 dark:text-amber-300'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {MECH_KIND_SPECS[mk].shortLabel}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1 text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
+                  {spec.description}
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="insp-mech-dia" className="font-medium text-slate-700 dark:text-slate-300">
+                    Đường kính ngoài (mm)
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-400">
+                    Ø{diaMm} mm
+                  </span>
+                </div>
+                <input
+                  id="insp-mech-dia"
+                  type="range"
+                  min={20}
+                  max={240}
+                  step={5}
+                  value={diaMm}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, { mechDiameterMm: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-amber-600"
+                />
+              </div>
+
+              {kind === 'gear' && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor="insp-mech-teeth" className="font-medium text-slate-700 dark:text-slate-300">
+                      Số răng (Z)
+                    </label>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                      {teeth} răng
+                    </span>
+                  </div>
+                  <input
+                    id="insp-mech-teeth"
+                    type="range"
+                    min={8}
+                    max={60}
+                    value={teeth || 24}
+                    onChange={(e) =>
+                      updateComponentProperties(selectedComp.id, { mechTeeth: Number(e.target.value) }, false)
+                    }
+                    className="w-full accent-amber-600"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="insp-mech-load" className="font-medium text-slate-700 dark:text-slate-300">
+                    Tải cản ma sát (Nm)
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {loadNm.toFixed(1)} Nm
+                  </span>
+                </div>
+                <input
+                  id="insp-mech-load"
+                  type="range"
+                  min={0}
+                  max={50}
+                  step={0.5}
+                  value={loadNm}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, { mechLoadNm: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-amber-600"
+                />
+              </div>
+
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 font-mono text-[11px] tabular-nums space-y-1 dark:border-amber-900/60 dark:bg-amber-950/30">
+                <div className="flex justify-between">
+                  <span className="text-slate-600 dark:text-slate-400">Quán tính (J):</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">{inertia.toFixed(4)} kg·m²</span>
+                </div>
+                {isSimulating && simComp && (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">Tốc độ / Chiều:</span>
+                      <span className="font-semibold text-amber-800 dark:text-amber-300">
+                        {simComp.motorDirection === 'ccw' ? '↺' : simComp.motorDirection === 'cw' ? '↻' : '—'}{' '}
+                        {simComp.actualRpm ?? 0} RPM
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">Tỷ số / Mô-men:</span>
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {(simComp.mechRatio ?? 1).toFixed(2)}× · {(simComp.torqueNm ?? 0).toFixed(2)} Nm
+                      </span>
+                    </div>
+                    {kind === 'flywheel' && (
+                      <div className="flex justify-between border-t border-amber-200 pt-1 dark:border-amber-900/60">
+                        <span className="text-slate-600 dark:text-slate-400">Năng lượng quay:</span>
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                          {(simComp.kineticEnergyJ ?? 0).toFixed(1)} J
+                        </span>
+                      </div>
+                    )}
+                    {kind === 'fan' && (
+                      <div className="flex justify-between border-t border-amber-200 pt-1 dark:border-amber-900/60">
+                        <span className="text-slate-600 dark:text-slate-400">Lưu lượng gió:</span>
+                        <span className="font-semibold text-sky-700 dark:text-sky-400">
+                          {simComp.airflowM3h ?? 0} m³/h
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Scale / Resize component */}
         <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-1.5">
@@ -2916,6 +3901,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               const gWires = wires.filter(
                 (w) => memberIds.has(w.from.componentId) && memberIds.has(w.to.componentId)
               );
+              const avgGroupScale =
+                gMembers.length > 0
+                  ? gMembers.reduce((sum, m) => sum + (m.scale ?? 1), 0) / gMembers.length
+                  : 1;
               return (
                 <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/40 p-2.5 space-y-2 dark:border-indigo-900/60 dark:bg-indigo-950/30">
                   <div className="flex items-center justify-between text-xs">
@@ -2925,6 +3914,38 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     <span className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400">
                       {gMembers.length} LK
                     </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <label htmlFor="insp-group-scale" className="font-medium text-indigo-900 dark:text-indigo-200">
+                        Kích thước nhóm
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-semibold tabular-nums text-indigo-700 dark:text-indigo-300">
+                          {Math.round(avgGroupScale * 100)}%
+                        </span>
+                        {Math.abs(avgGroupScale - 1) > 0.02 && (
+                          <button
+                            type="button"
+                            onClick={() => scaleGroup(gId, 1, true)}
+                            className="text-[10px] font-medium text-sky-600 hover:underline dark:text-sky-400 cursor-pointer"
+                          >
+                            100%
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      id="insp-group-scale"
+                      data-testid="inspector-group-scale"
+                      type="range"
+                      min={0.5}
+                      max={2.0}
+                      step={0.05}
+                      value={Number(avgGroupScale.toFixed(2))}
+                      onChange={(e) => scaleGroup(gId, Number(e.target.value), false)}
+                      className="w-full accent-indigo-600"
+                    />
                   </div>
                   <div className="grid grid-cols-3 gap-1">
                     <button
@@ -3291,6 +4312,20 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
               Điện trở ước tính: {formatResistance(getNtcResistance(props.temperatureC ?? 25))}
             </p>
+            {isSimulating && simComp?.temperatureC !== undefined && (() => {
+              const amb = props.temperatureC ?? 25;
+              const eff = simComp.temperatureC;
+              const delta = eff - amb;
+              return (
+                <div className="flex items-center justify-between rounded-md border border-orange-200/80 bg-orange-50/70 px-2 py-1 font-mono text-[11px] dark:border-orange-900/50 dark:bg-orange-950/30">
+                  <span className="text-orange-800 dark:text-orange-300">Nhiệt độ hiệu dụng:</span>
+                  <span className="font-bold" style={{ color: getTemperatureColor(eff) }}>
+                    {eff.toFixed(1)} °C
+                    {delta > 0.5 && <span className="ml-1 font-medium text-orange-600 dark:text-orange-400">(+{delta.toFixed(1)}°)</span>}
+                  </span>
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -3366,6 +4401,17 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       })()}
                     </span>
                   </div>
+                  {simComp.temperatureC !== undefined && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Nhiệt độ (T):</span>
+                      <span
+                        className="font-semibold"
+                        style={{ color: getTemperatureColor(simComp.temperatureC) }}
+                      >
+                        {simComp.temperatureC.toFixed(1)} °C
+                      </span>
+                    </div>
+                  )}
                 </>
               )}
               {Object.keys(simComp.pinVoltages).length > 0 && (

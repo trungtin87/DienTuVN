@@ -6,7 +6,26 @@ import {
 } from '../engine/blocklyRuntime';
 import { COMPONENT_DEFS } from '../engine/componentMeta';
 import { DEFAULT_PROJECT } from '../engine/presets';
+import {
+  AMBIENT_TEMP_C,
+  getComponentThermalParams,
+  stepTemperatureC,
+} from '../engine/physics';
 import { solveCircuit } from '../engine/solver';
+import {
+  computePipeRatedPressureBar,
+  isFluidPin,
+  PIPE_MATERIAL_SPECS,
+  solveHydraulics,
+} from '../engine/hydraulics';
+import {
+  DEFAULT_PLC_START_STOP_STATE,
+  generatePlcStructuredText,
+} from '../engine/plcBlockly';
+import {
+  BELT_TYPE_SPECS,
+  isMechPin,
+} from '../engine/mechanics';
 import {
   getWirePolylinePoints,
   projectPointToPolyline,
@@ -17,12 +36,14 @@ import {
   generateNextDesignator,
 } from '../utils/designator';
 import type {
+  BeltType,
   CircuitComponent,
   CircuitComponentProperties,
   CircuitProject,
   ComponentType,
   CanvasText,
   McuRuntimeState,
+  PipeMaterial,
   SavedComponentGroup,
   SimulationResult,
   Wire,
@@ -68,6 +89,9 @@ let wireHeat: Record<string, number> = {};
 let timerAccum: Record<string, number> = {};
 let timerActiveIds: Record<string, boolean> = {};
 let overloadHeat: Record<string, number> = {};
+let componentTemps: Record<string, number> = {};
+let wireTemps: Record<string, number> = {};
+let tankLevels: Record<string, number> = {};
 let simTimeSec = 0;
 
 export function isProgrammableChip(component: CircuitComponent): boolean {
@@ -109,6 +133,9 @@ function resetTransientRuntime(
   timerAccum = {};
   timerActiveIds = {};
   overloadHeat = {};
+  componentTemps = {};
+  wireTemps = {};
+  tankLevels = {};
   simTimeSec = 0;
   for (const c of components) {
     if (c.type === 'capacitor') {
@@ -152,6 +179,8 @@ interface CircuitState {
   blocklyState: Record<string, unknown> | null;
   blocklyStates: Record<string, Record<string, unknown>>;
   arduinoCodeByMcu: Record<string, string>;
+  plcBlocklyState: Record<string, unknown> | null;
+  plcStCode: string;
   activeMcuId: string | null;
   codeDrawerOpen: boolean;
   gridMode: 'dots' | 'lines' | 'dashed' | 'hidden';
@@ -172,6 +201,7 @@ interface CircuitState {
   future: Snapshot[];
   theme: 'light' | 'dark';
   showPinLabels: boolean;
+  showThermalOverlay: boolean;
   toastMessage: { text: string; tone: 'info' | 'success' | 'error' } | null;
 
   // Actions
@@ -179,12 +209,15 @@ interface CircuitState {
   setTheme: (theme: 'light' | 'dark') => void;
   toggleTheme: () => void;
   toggleShowPinLabels: () => void;
+  toggleThermalOverlay: () => void;
   toggleBuzzerMute: () => void;
   setCodeDrawerOpen: (open: boolean) => void;
   toggleCodeDrawer: () => void;
   setBlocklyState: (state: Record<string, unknown> | null) => void;
   setBlocklyStateForMcu: (mcuId: string, state: Record<string, unknown> | null) => void;
   setArduinoCodeForMcu: (mcuId: string, code: string) => void;
+  setPlcBlocklyState: (state: Record<string, unknown> | null) => void;
+  setPlcStCode: (code: string) => void;
   setActiveMcuId: (mcuId: string | null) => void;
   setGridMode: (mode: 'dots' | 'lines' | 'dashed' | 'hidden') => void;
   setSnapToGridEnabled: (enabled: boolean) => void;
@@ -227,6 +260,7 @@ interface CircuitState {
   // Grouping & reusable library
   groupSelectedComponents: (name?: string) => string | null;
   ungroupComponents: (groupId: string) => void;
+  scaleGroup: (groupId: string, nextScale: number, recordHistory?: boolean) => void;
   saveGroupTemplate: (groupId: string, name?: string) => void;
   saveProjectToLibrary: (name?: string) => void;
   insertGroupTemplate: (templateId: string, x: number, y: number) => void;
@@ -245,6 +279,22 @@ interface CircuitState {
   ) => boolean;
   updateWireColor: (id: string, color: string) => void;
   updateWireGauge: (id: string, gaugeMm2: WireGauge) => void;
+  updatePipeProps: (
+    id: string,
+    patch: {
+      pipeDiameterMm?: number;
+      pipeWallMm?: number;
+      pipeMaterial?: PipeMaterial;
+      pipeMaxPressureBar?: number;
+    }
+  ) => void;
+  updateBeltProps: (
+    id: string,
+    patch: {
+      beltType?: BeltType;
+      beltCrossed?: boolean;
+    }
+  ) => void;
   updateWireWaypoints: (id: string, waypoints: WireWaypoint[] | undefined, recordHistory?: boolean) => void;
   toggleJunction: (x: number, y: number, wireA: string, wireB: string) => void;
   replaceComponent: (id: string) => void;
@@ -253,6 +303,7 @@ interface CircuitState {
   testRccb: (id: string) => void;
   resetScrLatch: (id: string) => void;
   replaceWire: (id: string) => void;
+  replaceAllBurnedWires: () => void;
   deleteWire: (id: string) => void;
 
   // Simulation
@@ -348,6 +399,8 @@ function persist(
       blocklyState,
       blocklyStates: blocklyStates ?? live.blocklyStates ?? {},
       arduinoCodeByMcu: arduinoCodeByMcu ?? live.arduinoCodeByMcu ?? {},
+      plcBlocklyState: live.plcBlocklyState ?? DEFAULT_PLC_START_STOP_STATE,
+      plcStCode: live.plcStCode ?? '',
     });
   }
 }
@@ -361,6 +414,10 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   blocklyState: initialProject.blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE,
   blocklyStates: initialProject.blocklyStates ?? {},
   arduinoCodeByMcu: initialProject.arduinoCodeByMcu ?? {},
+  plcBlocklyState: initialProject.plcBlocklyState ?? DEFAULT_PLC_START_STOP_STATE,
+  plcStCode:
+    initialProject.plcStCode ??
+    generatePlcStructuredText(initialProject.plcBlocklyState ?? DEFAULT_PLC_START_STOP_STATE),
   activeMcuId: null,
   codeDrawerOpen: false,
   gridMode: 'dots',
@@ -381,6 +438,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   future: [],
   theme: initialTheme,
   showPinLabels: true,
+  showThermalOverlay: false,
   toastMessage: null,
 
   setProjectName: (name) => {
@@ -403,6 +461,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   },
 
   toggleShowPinLabels: () => set((s) => ({ showPinLabels: !s.showPinLabels })),
+  toggleThermalOverlay: () => set((s) => ({ showThermalOverlay: !s.showThermalOverlay })),
   toggleBuzzerMute: () => set((s) => ({ buzzerMuted: !s.buzzerMuted })),
 
   setCodeDrawerOpen: (open) => set({ codeDrawerOpen: open }),
@@ -431,6 +490,19 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const next = { ...state.arduinoCodeByMcu, [mcuId]: code };
     set({ arduinoCodeByMcu: next });
     persist(state.projectName, state.components, state.wires, state.blocklyState, state.junctions, state.blocklyStates, state.canvasTexts, next);
+  },
+
+  setPlcBlocklyState: (plcBlocklyState) => {
+    const state = get();
+    const st = generatePlcStructuredText(plcBlocklyState);
+    set({ plcBlocklyState, plcStCode: st });
+    persist(state.projectName, state.components, state.wires, state.blocklyState, state.junctions);
+  },
+
+  setPlcStCode: (plcStCode) => {
+    const state = get();
+    set({ plcStCode });
+    persist(state.projectName, state.components, state.wires, state.blocklyState, state.junctions);
   },
 
   setActiveMcuId: (mcuId) => set({ activeMcuId: mcuId }),
@@ -826,23 +898,53 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     state.commitHistory();
     const wireIds = new Set(state.wires.map((w) => w.id));
     const id = generateId('wire', wireIds);
-    const color =
-      from.pin === 'neg' ||
-      to.pin === 'neg' ||
-      from.pin === 'cathode' ||
-      to.pin === 'cathode' ||
-      from.pin === 'gnd' ||
-      to.pin === 'gnd'
-        ? '#334155'
-        : state.activeWireColor;
+    const fromComp = state.components.find((c) => c.id === from.componentId);
+    const toComp = state.components.find((c) => c.id === to.componentId);
+    const isPipe = Boolean(
+      (fromComp && isFluidPin(fromComp.type, from.pin)) ||
+        (toComp && isFluidPin(toComp.type, to.pin))
+    );
+    const isBelt = !isPipe && Boolean(
+      (fromComp && isMechPin(fromComp.type, from.pin)) ||
+        (toComp && isMechPin(toComp.type, to.pin))
+    );
+
+    const color = isPipe
+      ? PIPE_MATERIAL_SPECS.pvc.color
+      : isBelt
+        ? BELT_TYPE_SPECS.belt.color
+        : from.pin === 'neg' ||
+            to.pin === 'neg' ||
+            from.pin === 'cathode' ||
+            to.pin === 'cathode' ||
+            from.pin === 'gnd' ||
+            to.pin === 'gnd'
+          ? '#334155'
+          : state.activeWireColor;
 
     const cleanWaypoints = waypoints && waypoints.length > 0
       ? waypoints.map((pt) => ({ x: snapToGrid(pt.x), y: snapToGrid(pt.y) }))
       : undefined;
 
+    const basePipeProps = isPipe
+      ? {
+          kind: 'pipe' as const,
+          pipeDiameterMm: 25,
+          pipeWallMm: 2.0,
+          pipeMaterial: 'pvc' as const,
+          pipeMaxPressureBar: computePipeRatedPressureBar(25, 2.0, 'pvc'),
+        }
+      : isBelt
+        ? {
+            kind: 'belt' as const,
+            beltType: 'belt' as const,
+            beltCrossed: false,
+          }
+        : {};
+
     const newWire: Wire = cleanWaypoints
-      ? { id, from, to, color, waypoints: cleanWaypoints }
-      : { id, from, to, color };
+      ? { id, from, to, color, ...basePipeProps, waypoints: cleanWaypoints }
+      : { id, from, to, color, ...basePipeProps };
     const wires = [...state.wires, newWire];
     set({
       wires,
@@ -987,6 +1089,53 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
   },
 
+  updatePipeProps: (id, patch) => {
+    const state = get();
+    state.commitHistory();
+    const wires = state.wires.map((w) => {
+      if (w.id !== id) return w;
+      const nextDia = patch.pipeDiameterMm ?? w.pipeDiameterMm ?? 25;
+      const nextWall = patch.pipeWallMm ?? w.pipeWallMm ?? 2.0;
+      const nextMat: PipeMaterial = patch.pipeMaterial ?? w.pipeMaterial ?? 'pvc';
+      const autoMaxP = computePipeRatedPressureBar(nextDia, nextWall, nextMat);
+      return {
+        ...w,
+        kind: 'pipe' as const,
+        pipeDiameterMm: nextDia,
+        pipeWallMm: nextWall,
+        pipeMaterial: nextMat,
+        pipeMaxPressureBar: patch.pipeMaxPressureBar ?? autoMaxP,
+        color: PIPE_MATERIAL_SPECS[nextMat]?.color ?? w.color,
+      };
+    });
+    set({
+      wires,
+      simulationResult: computeInstantSim(state.isSimulating, state.components, wires, state.junctions),
+    });
+    persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
+  },
+
+  updateBeltProps: (id, patch) => {
+    const state = get();
+    state.commitHistory();
+    const wires = state.wires.map((w) => {
+      if (w.id !== id) return w;
+      const nextType: BeltType = patch.beltType ?? w.beltType ?? 'belt';
+      return {
+        ...w,
+        kind: 'belt' as const,
+        beltType: nextType,
+        beltCrossed: patch.beltCrossed ?? w.beltCrossed ?? false,
+        color: BELT_TYPE_SPECS[nextType]?.color ?? w.color,
+      };
+    });
+    set({
+      wires,
+      simulationResult: computeInstantSim(state.isSimulating, state.components, wires, state.junctions),
+    });
+    persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
+  },
+
   updateWireWaypoints: (id, waypoints, recordHistory = true) => {
     const state = get();
     if (recordHistory) state.commitHistory();
@@ -1119,6 +1268,61 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     set({ components });
     persist(state.projectName, components, state.wires, state.blocklyState, state.junctions);
     state.showToast('Đã rã nhóm linh kiện.', 'info');
+  },
+
+  scaleGroup: (groupId, nextScale, recordHistory = true) => {
+    const state = get();
+    const members = state.components.filter((c) => c.groupId === groupId);
+    if (members.length === 0) return;
+
+    const clampedTarget = Math.max(0.5, Math.min(2.0, Number.isFinite(nextScale) ? nextScale : 1));
+    const currentAvgScale =
+      members.reduce((sum, c) => sum + (c.scale ?? 1), 0) / members.length;
+    const safeAvg = currentAvgScale > 0.05 ? currentAvgScale : 1;
+    const ratio = clampedTarget / safeAvg;
+    if (Math.abs(ratio - 1) < 0.005) return;
+
+    if (recordHistory) state.commitHistory();
+
+    const cx = members.reduce((sum, c) => sum + c.x, 0) / members.length;
+    const cy = members.reduce((sum, c) => sum + c.y, 0) / members.length;
+    const memberIds = new Set(members.map((c) => c.id));
+
+    const components = state.components.map((c) => {
+      if (c.groupId !== groupId) return c;
+      const newScale = Math.round(Math.max(0.5, Math.min(2.0, (c.scale ?? 1) * ratio)) * 100) / 100;
+      return {
+        ...c,
+        x: Math.round((cx + (c.x - cx) * ratio) * 10) / 10,
+        y: Math.round((cy + (c.y - cy) * ratio) * 10) / 10,
+        scale: newScale,
+      };
+    });
+
+    const wires = state.wires.map((w) => {
+      if (
+        !w.waypoints ||
+        w.waypoints.length === 0 ||
+        !memberIds.has(w.from.componentId) ||
+        !memberIds.has(w.to.componentId)
+      ) {
+        return w;
+      }
+      return {
+        ...w,
+        waypoints: w.waypoints.map((wp) => ({
+          x: Math.round((cx + (wp.x - cx) * ratio) * 10) / 10,
+          y: Math.round((cy + (wp.y - cy) * ratio) * 10) / 10,
+        })),
+      };
+    });
+
+    set({
+      components,
+      wires,
+      simulationResult: computeInstantSim(state.isSimulating, components, wires, state.junctions),
+    });
+    persist(state.projectName, components, wires, state.blocklyState, state.junctions);
   },
 
   saveGroupTemplate: (groupId, name) => {
@@ -1303,6 +1507,25 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
   },
 
+  replaceAllBurnedWires: () => {
+    const state = get();
+    const hasBurned = state.wires.some((w) => w.burned);
+    if (!hasBurned) return;
+    state.commitHistory();
+    wireHeat = {};
+    const wires = state.wires.map((w) => {
+      if (!w.burned) return w;
+      const { burned: _b, burnReason: _r, ...rest } = w;
+      return { ...rest, burned: false };
+    });
+    set({
+      wires,
+      simulationResult: computeInstantSim(state.isSimulating, state.components, wires, state.junctions),
+    });
+    state.showToast('Đã thay tất cả dây dẫn bị đứt!', 'success');
+    persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
+  },
+
   deleteWire: (id) => {
     const state = get();
     state.commitHistory();
@@ -1383,6 +1606,9 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     timerAccum = {};
     timerActiveIds = {};
     overloadHeat = {};
+    componentTemps = {};
+    wireTemps = {};
+    tankLevels = {};
     simTimeSec = 0;
     set({
       isSimulating: false,
@@ -1416,9 +1642,56 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const hasOverheatedWire = simulationResult
       ? Object.values(simulationResult.wires).some((w) => w.thermalState === 'overheated')
       : false;
+    const hasWaterTank = components.some((c) => c.type === 'water_tank');
 
     const oscChanged =
       has555 && Object.keys(nextOsc).some((id) => Boolean(prevOsc[id]) !== Boolean(nextOsc[id]));
+
+    let tempsChanged = false;
+    let nextCompMap = simulationResult ? simulationResult.components : null;
+    let nextWireMap = simulationResult ? simulationResult.wires : null;
+    if (simulationResult) {
+      for (const c of components) {
+        const res = simulationResult.components[c.id];
+        if (!res || res.temperatureC === undefined) continue;
+        const baseAmb = c.type === 'ntc' ? (c.properties.temperatureC ?? AMBIENT_TEMP_C) : AMBIENT_TEMP_C;
+        const curT = componentTemps[c.id] ?? baseAmb;
+        const { tauSec } = getComponentThermalParams(c.type);
+        const targetT = res.temperatureC;
+        if (Math.abs(targetT - curT) >= 0.2) {
+          const stepped = stepTemperatureC(curT, targetT, dt, tauSec);
+          if (Math.abs(stepped - curT) >= 0.1 || Math.abs(stepped - targetT) < 0.2) {
+            componentTemps[c.id] = Math.abs(stepped - targetT) < 0.2 ? targetT : stepped;
+            if (nextCompMap && nextCompMap === simulationResult.components) {
+              nextCompMap = { ...simulationResult.components };
+            }
+            if (nextCompMap) {
+              nextCompMap[c.id] = { ...res, temperatureC: componentTemps[c.id] };
+              tempsChanged = true;
+            }
+          }
+        }
+      }
+      for (const w of wires) {
+        const wr = simulationResult.wires[w.id];
+        if (!wr || wr.temperatureC === undefined) continue;
+        const curT = wireTemps[w.id] ?? AMBIENT_TEMP_C;
+        const targetT = wr.temperatureC;
+        if (Math.abs(targetT - curT) >= 0.2) {
+          const stepped = stepTemperatureC(curT, targetT, dt, 1.8);
+          if (Math.abs(stepped - curT) >= 0.1 || Math.abs(stepped - targetT) < 0.2) {
+            wireTemps[w.id] = Math.abs(stepped - targetT) < 0.2 ? targetT : stepped;
+            if (nextWireMap && nextWireMap === simulationResult.wires) {
+              nextWireMap = { ...simulationResult.wires };
+            }
+            if (nextWireMap) {
+              nextWireMap[w.id] = { ...wr, temperatureC: wireTemps[w.id] };
+              tempsChanged = true;
+            }
+          }
+        }
+      }
+    }
 
     if (
       !hasCaps &&
@@ -1428,16 +1701,27 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       !oscChanged &&
       !hasScrUnlatched &&
       !hasOverheatedComp &&
-      !hasOverheatedWire
+      !hasOverheatedWire &&
+      !hasWaterTank
     ) {
+      if (tempsChanged && simulationResult && nextCompMap && nextWireMap) {
+        set({
+          simulationResult: {
+            ...simulationResult,
+            components: nextCompMap,
+            wires: nextWireMap,
+          },
+        });
+      }
       return;
     }
 
     let mcuChanged = false;
     for (const c of components) {
       if (isProgrammableChip(c) && mcuRunners[c.id]) {
-        const a0 = simulationResult?.components[c.id]?.analogReadA0 ?? 0;
-        if (mcuRunners[c.id].step(dt, a0)) {
+        const compRes = simulationResult?.components[c.id];
+        const a0 = compRes?.analogReadA0 ?? 0;
+        if (mcuRunners[c.id].step(dt, a0, compRes?.analogReads)) {
           mcuChanged = true;
         }
       }
@@ -1558,6 +1842,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       junctions,
       timerActiveIds,
       oscPhaseHighIds: nextOsc,
+      tankLevels,
     });
     let trippedToast: string | null = null;
     let postChanged = false;
@@ -1587,6 +1872,30 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       });
     }
     capacitorVoltages = { ...result.nextCapacitorVoltages };
+    // Giữ giá trị nhiệt độ tích phân mượt qua từng tick mô phỏng động
+    for (const c of nextComponents) {
+      const r = result.components[c.id];
+      if (r && componentTemps[c.id] !== undefined) {
+        result.components[c.id] = { ...r, temperatureC: componentTemps[c.id] };
+      }
+    }
+    for (const w of nextWires) {
+      const wr = result.wires[w.id];
+      if (wr && wireTemps[w.id] !== undefined) {
+        result.wires[w.id] = { ...wr, temperatureC: wireTemps[w.id] };
+      }
+    }
+    if (nextComponents.some((c) => c.type === 'water_tank')) {
+      const hydTick = solveHydraulics(
+        nextComponents,
+        nextWires,
+        result.components,
+        result.wires,
+        tankLevels,
+        dt
+      );
+      tankLevels = hydTick.tankLevels;
+    }
     if (thermalChanged) {
       persist(projectName, nextComponents, nextWires, blocklyState, junctions);
     }
@@ -1604,9 +1913,11 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const state = get();
     state.commitHistory();
     const nextBlockly = project.blocklyState ?? state.blocklyState ?? DEFAULT_BLINK_BLOCKLY_STATE;
-    const nextBlocklyStates = project.blocklyStates ?? state.blocklyStates ?? {};
-    const nextCanvasTexts = project.canvasTexts ?? state.canvasTexts ?? [];
-    const nextArduinoCode = project.arduinoCodeByMcu ?? state.arduinoCodeByMcu ?? {};
+    const nextBlocklyStates = project.blocklyStates ?? {};
+    const nextCanvasTexts = project.canvasTexts ?? [];
+    const nextArduinoCode = project.arduinoCodeByMcu ?? {};
+    const nextPlcBlockly = project.plcBlocklyState ?? state.plcBlocklyState ?? DEFAULT_PLC_START_STOP_STATE;
+    const nextPlcSt = project.plcStCode ?? generatePlcStructuredText(nextPlcBlockly);
     const nextJunctions = (project.junctions ?? []).map((j) => ({ ...j, wireIds: [...j.wireIds] }));
     const nextComponents = ensureComponentDesignators(
       project.components.map((c) => ({ ...c, properties: { ...c.properties } }))
@@ -1638,6 +1949,8 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       blocklyStates: nextBlocklyStates,
       canvasTexts: nextCanvasTexts,
       arduinoCodeByMcu: nextArduinoCode,
+      plcBlocklyState: nextPlcBlockly,
+      plcStCode: nextPlcSt,
       selection: null,
       pendingWireFrom: null,
       simulationResult: nextSim,

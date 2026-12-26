@@ -10,6 +10,7 @@ import {
   Minus,
   PanelRightOpen,
   Plus,
+  Thermometer,
   Unlink,
   X,
 } from 'lucide-react';
@@ -18,6 +19,9 @@ import {
   formatCurrent,
   getPinWorldPosition,
 } from '../../engine/componentMeta';
+import { isFluidPin } from '../../engine/hydraulics';
+import { isMechPin } from '../../engine/mechanics';
+import { getTemperatureColor, SPEAKER_BAND_SPECS } from '../../engine/physics';
 import type { CircuitComponent, ComponentType, WireEndpoint } from '../../engine/types';
 import { GRID_SIZE, snapToGrid, useCircuitStore } from '../../store/useCircuitStore';
 import {
@@ -112,6 +116,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     projectName,
     codeDrawerOpen,
     showPinLabels,
+    showThermalOverlay,
+    toggleThermalOverlay,
     activeWireColor,
     setSelection,
     toggleSelectComponent,
@@ -119,6 +125,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     clearMultiSelection,
     groupSelectedComponents,
     ungroupComponents,
+    scaleGroup,
     saveGroupTemplate,
     insertGroupTemplate,
     setPendingWireFrom,
@@ -133,6 +140,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     updateWireWaypoints,
     toggleJunction,
     toggleSwitch,
+    replaceAllBurnedWires,
     updateComponentProperties,
     addCanvasText,
     setTextPlacementMode,
@@ -1268,6 +1276,28 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         className="pointer-events-none"
                       />
                     )}
+                    {showThermalOverlay &&
+                      isSimulating &&
+                      simRes?.temperatureC !== undefined &&
+                      (simRes.temperatureC >= 26 || comp.type === 'ntc') && (() => {
+                        const tColor = getTemperatureColor(simRes.temperatureC);
+                        const intensity = Math.min(0.42, Math.max(0.12, (simRes.temperatureC - 24) / 140));
+                        return (
+                          <rect
+                            x={-def.width / 2 - 12}
+                            y={-def.height / 2 - 12}
+                            width={def.width + 24}
+                            height={def.height + 24}
+                            rx={14}
+                            fill={tColor}
+                            fillOpacity={intensity}
+                            stroke={tColor}
+                            strokeOpacity={Math.min(0.85, intensity * 1.9)}
+                            strokeWidth={1.6 / compScale}
+                            className="pointer-events-none"
+                          />
+                        );
+                      })()}
                     <PartSymbol
                       component={comp}
                       simResult={simRes}
@@ -1278,6 +1308,43 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       onPushUp={(id) => updateComponentProperties(id, { closed: false }, false)}
                     />
                   </g>
+
+                  {/* Huy hiệu nhiệt độ nổi ở góc trên phải halo để không đè nhãn PCB */}
+                  {showThermalOverlay &&
+                    isSimulating &&
+                    simRes?.temperatureC !== undefined &&
+                    (simRes.temperatureC >= 26 || comp.type === 'ntc') && (() => {
+                      const tColor = getTemperatureColor(simRes.temperatureC);
+                      const pillX = (def.width / 2) * compScale - 10;
+                      const pillY = -(def.height / 2) * compScale - 22;
+                      return (
+                        <g transform={`translate(${pillX}, ${pillY})`} className="pointer-events-none">
+                          <rect
+                            x={-21}
+                            y={-8.5}
+                            width={42}
+                            height={15}
+                            rx={5}
+                            fill={tColor}
+                            fillOpacity={0.95}
+                            stroke="#ffffff"
+                            strokeWidth={1}
+                            strokeOpacity={0.85}
+                          />
+                          <text
+                            x={0}
+                            y={2.5}
+                            textAnchor="middle"
+                            fontSize={9.5}
+                            fontWeight={700}
+                            fill="#ffffff"
+                            className="font-mono tabular-nums select-none"
+                          >
+                            {Math.round(simRes.temperatureC)}°C
+                          </text>
+                        </g>
+                      );
+                    })()}
 
                   {/* Unrotated compact live readout label during simulation */}
                   {isSimulating &&
@@ -1409,9 +1476,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                                                           ? simRes.status === 'on' || simRes.status === 'active' || simRes.status === 'saturated'
                                                             ? 'CÁCH LY ON'
                                                             : 'OFF'
-                                                          : comp.type === 'ntc'
-                                                            ? `${comp.properties.temperatureC ?? 25}°C · ${formatCurrent(simRes.current)}`
-                                                            : comp.type === 'rf_tx'
+                                                            : comp.type === 'ntc'
+                                                              ? `${Math.round(simRes.temperatureC ?? comp.properties.temperatureC ?? 25)}°C · ${formatCurrent(simRes.current)}`
+                                                              : comp.type === 'rf_tx'
                                     ? simRes.wirelessActive
                                       ? `PHÁT CH${comp.properties.channel ?? 1}`
                                       : 'CHỜ'
@@ -1421,32 +1488,62 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                                         : 'OUT 0V'
                                       : comp.type === 'motor_dc'
                                         ? simRes.motorDirection === 'cw'
-                                          ? `THUẬN · ${simRes.actualRpm ?? 0} RPM`
+                                          ? (comp.properties.motorHead ?? 'none') !== 'none'
+                                            ? `THUẬN · ${(simRes.pressureBar ?? 0).toFixed(1)} bar`
+                                            : `THUẬN · ${simRes.actualRpm ?? 0} RPM`
                                           : simRes.motorDirection === 'ccw'
-                                            ? `NGƯỢC · ${simRes.actualRpm ?? 0} RPM`
+                                            ? (comp.properties.motorHead ?? 'none') !== 'none'
+                                              ? `NGƯỢC · ${(simRes.pressureBar ?? 0).toFixed(1)} bar`
+                                              : `NGƯỢC · ${simRes.actualRpm ?? 0} RPM`
                                             : 'DỪNG'
-                                        : comp.type === 'buzzer'
-                                          ? simRes.buzzerFreq
-                                            ? `KÊU · ${Math.round(simRes.buzzerFreq)}Hz`
-                                            : 'IM'
-                                          : comp.type === 'servo'
-                                            ? `GÓC ${Math.round(simRes.servoAngle ?? 90)}°`
-                                            : comp.type === 'ultrasonic'
-                                              ? `${Math.round(simRes.distanceCm ?? comp.properties.distanceCm ?? 120)} cm · ${Math.max(0, (simRes.pinVoltages.echo ?? 0) - (simRes.pinVoltages.gnd ?? 0)).toFixed(1)}V`
-                                              : comp.type === 'ldr' && (simRes.coupledLight ?? 0) > 0
-                                                ? `+${Math.round(simRes.coupledLight ?? 0)}% · ${formatCurrent(simRes.current)}`
-                                                : comp.type === 'relay' || comp.type === 'contactor'
-                                                  ? simRes.coilEnergized
-                                                    ? 'HÚT (ON)'
-                                                    : 'NHẢ (OFF)'
-                                                  : comp.type === 'motor_1p' || comp.type === 'motor_3p'
-                                                    ? simRes.status === 'running'
-                                                      ? `${simRes.actualRpm ?? 0} RPM · ${simRes.current.toFixed(2)}A`
-                                                      : 'DỪNG'
-                                                    : comp.type === 'transformer'
-                                                      ? simRes.secondaryVoltage
-                                                        ? `THỨ CẤP: ${simRes.secondaryVoltage.toFixed(1)}V~`
-                                                        : 'KHÔNG ÁP'
+                                        : comp.type === 'water_tank'
+                                          ? `${Math.round(simRes.waterLevelPct ?? comp.properties.waterLevelPct ?? 70)}% · ${(simRes.pressureBar ?? 0).toFixed(2)} bar`
+                                          : comp.type === 'solenoid_valve'
+                                            ? simRes.valveOpen
+                                              ? `MỞ · ${(simRes.pressureBar ?? 0).toFixed(2)} bar`
+                                              : 'ĐÓNG'
+                                            : comp.type === 'sprinkler_valve'
+                                              ? (simRes.flowRateLph ?? 0) > 0.5
+                                                ? `${Math.round(simRes.flowRateLph ?? 0)} L/h · ${(simRes.pressureBar ?? 0).toFixed(2)} bar`
+                                                : 'KHÔNG ÁP'
+                                              : comp.type === 'mech_rotor'
+                                                ? (simRes.actualRpm ?? 0) > 5
+                                                  ? `${simRes.motorDirection === 'ccw' ? '↺' : '↻'} ${simRes.actualRpm ?? 0} RPM · ${(simRes.torqueNm ?? 0).toFixed(1)} Nm`
+                                                  : 'DỪNG'
+                                                : comp.type === 'buzzer'
+                                                ? simRes.buzzerFreq
+                                                  ? `KÊU · ${Math.round(simRes.buzzerFreq)}Hz`
+                                                  : 'IM'
+                                                : comp.type === 'speaker'
+                                                  ? (() => {
+                                                      const spec = SPEAKER_BAND_SPECS[simRes.speakerBand ?? comp.properties.speakerBand ?? 'mid'];
+                                                      const freqTxt = spec.centerFreqHz >= 1000
+                                                        ? `${(spec.centerFreqHz / 1000).toFixed(1)}kHz`
+                                                        : `${spec.centerFreqHz}Hz`;
+                                                      return (simRes.speakerVolume ?? 0) > 0.02
+                                                        ? `${spec.shortLabel} · ${freqTxt}`
+                                                        : 'TẮT';
+                                                    })()
+                                                  : comp.type === 'servo'
+                                                    ? `GÓC ${Math.round(simRes.servoAngle ?? 90)}°`
+                                                  : comp.type === 'ultrasonic'
+                                                    ? `${Math.round(simRes.distanceCm ?? comp.properties.distanceCm ?? 120)} cm · ${Math.max(0, (simRes.pinVoltages.echo ?? 0) - (simRes.pinVoltages.gnd ?? 0)).toFixed(1)}V`
+                                                    : comp.type === 'ldr' && (simRes.coupledLight ?? 0) > 0
+                                                      ? `+${Math.round(simRes.coupledLight ?? 0)}% · ${formatCurrent(simRes.current)}`
+                                                      : comp.type === 'relay' || comp.type === 'contactor'
+                                                        ? simRes.coilEnergized
+                                                          ? 'HÚT (ON)'
+                                                          : 'NHẢ (OFF)'
+                                                        : comp.type === 'motor_1p' || comp.type === 'motor_3p'
+                                                          ? simRes.status === 'running'
+                                                            ? (comp.properties.motorHead ?? 'none') !== 'none'
+                                                              ? `${comp.properties.motorHead === 'compressor' ? 'NÉN' : 'BƠM'} · ${(simRes.pressureBar ?? 0).toFixed(1)} bar`
+                                                              : `${simRes.actualRpm ?? 0} RPM · ${simRes.current.toFixed(2)}A`
+                                                            : 'DỪNG'
+                                                          : comp.type === 'transformer'
+                                                            ? simRes.secondaryVoltage
+                                                              ? `THỨ CẤP: ${simRes.secondaryVoltage.toFixed(1)}V~`
+                                                              : 'KHÔNG ÁP'
                                                       : comp.type === 'cb_1p' || comp.type === 'cb_3p'
                                                         ? simRes.status === 'closed'
                                                           ? `ĐÓNG · ${simRes.current.toFixed(2)} A`
@@ -1508,6 +1605,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     const labelX = Math.abs(pos.dirX) > 0 ? 0 : 12;
                     const labelY = Math.abs(pos.dirX) > 0 ? -11 : 3;
 
+                    const isFluid = isFluidPin(comp.type, pin.id);
+                    const isMech = isMechPin(comp.type, pin.id);
+                    const hideInactivePumpPin =
+                      pin.id === 'p_out' &&
+                      (comp.properties.motorHead ?? 'none') === 'none' &&
+                      !isWireConnected &&
+                      !isHovered &&
+                      !isSource &&
+                      !pendingWireFrom;
+                    if (hideInactivePumpPin) return null;
+
                     return (
                       <g
                         key={pin.id}
@@ -1525,7 +1633,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         {(isHovered || isSource) && (
                           <circle
                             r={isBreadboard ? 7 : isJunction ? 9 : 10}
-                            fill={isSource ? '#0284c7' : '#38bdf8'}
+                            fill={isSource ? '#0284c7' : isMech ? '#f59e0b' : '#38bdf8'}
                             fillOpacity={0.32}
                           />
                         )}
@@ -1548,11 +1656,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                               ? 'fill-sky-500 stroke-white dark:stroke-slate-900'
                               : isJunction
                                 ? 'fill-slate-900 dark:fill-slate-100 stroke-white dark:stroke-slate-900'
-                                : isWireConnected
-                                  ? 'fill-slate-800 dark:fill-slate-100 stroke-white dark:stroke-slate-900'
-                                  : isBreadboard
-                                    ? 'fill-slate-700 stroke-slate-400'
-                                    : 'fill-white dark:fill-slate-900 stroke-sky-600 dark:stroke-sky-400'
+                                : isFluid
+                                  ? isWireConnected
+                                    ? 'fill-cyan-600 stroke-white dark:stroke-slate-900'
+                                    : 'fill-cyan-100 dark:fill-cyan-950 stroke-cyan-600 dark:stroke-cyan-400'
+                                  : isMech
+                                    ? isWireConnected
+                                      ? 'fill-amber-500 stroke-white dark:stroke-slate-900'
+                                      : 'fill-amber-100 dark:fill-amber-950 stroke-amber-600 dark:stroke-amber-400'
+                                    : isWireConnected
+                                      ? 'fill-slate-800 dark:fill-slate-100 stroke-white dark:stroke-slate-900'
+                                      : isBreadboard
+                                        ? 'fill-slate-700 stroke-slate-400'
+                                        : 'fill-white dark:fill-slate-900 stroke-sky-600 dark:stroke-sky-400'
                           }
                           strokeWidth={isBreadboard ? 1 : isJunction ? 1.8 : 2}
                         />
@@ -1998,9 +2114,49 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   )}
                 </button>
                 {warningExpanded && (
-                  <p className="border-t border-red-100 px-3 py-1.5 leading-snug dark:border-red-900/40">
-                    {simulationResult.warnings[0].message}
-                  </p>
+                  <div className="max-h-56 overflow-y-auto border-t border-red-100 divide-y divide-red-100/80 dark:border-red-900/40 dark:divide-red-900/30">
+                    {simulationResult.warnings.map((w, idx) => {
+                      const canJump = Boolean(w.wireId || w.componentId);
+                      const targetSelected =
+                        (w.wireId && selection?.kind === 'wire' && selection.id === w.wireId) ||
+                        (w.componentId && selection?.kind === 'component' && selection.id === w.componentId);
+                      return (
+                        <button
+                          key={`${w.code}-${w.wireId ?? w.componentId ?? idx}`}
+                          type="button"
+                          disabled={!canJump}
+                          onClick={() => {
+                            if (w.wireId) {
+                              setSelection({ kind: 'wire', id: w.wireId });
+                            } else if (w.componentId) {
+                              setSelection({ kind: 'component', id: w.componentId }, 'canvas');
+                            }
+                          }}
+                          className={`flex w-full flex-col items-start gap-0.5 px-3 py-1.5 text-left leading-snug transition-colors ${
+                            canJump ? 'hover:bg-red-50 dark:hover:bg-red-950/50 cursor-pointer' : 'cursor-default'
+                          } ${targetSelected ? 'bg-red-50/90 dark:bg-red-950/60 font-medium' : ''}`}
+                        >
+                          <span>{w.message}</span>
+                          {canJump && (
+                            <span className="text-[10.5px] font-medium text-red-500 dark:text-red-400">
+                              {w.wireId ? 'Bấm để chọn sợi dây lỗi' : 'Bấm để chọn linh kiện'}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    {simulationResult.warnings.some((w) => w.code === 'wire_burned') && (
+                      <div className="px-3 py-1.5 bg-red-50/50 dark:bg-red-950/30">
+                        <button
+                          type="button"
+                          onClick={replaceAllBurnedWires}
+                          className="w-full rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 dark:border-red-800 dark:bg-slate-900 dark:text-red-300 dark:hover:bg-red-950/60 cursor-pointer"
+                        >
+                          Thay tất cả dây cháy đứt
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -2520,8 +2676,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         </div>
       )}
 
-      {/* Thanh đáy: Zoom trái + Tổng dòng phải trên cùng hàng, không chồng lấn trên điện thoại */}
-      <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex items-center justify-between gap-2">
+      {/* Thanh đáy: Zoom trái + Tổng dòng phải; trên điện thoại thanh tác vụ nhóm tự xếp lên trên để không tràn viền */}
+      <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center justify-between gap-2 sm:contents">
         <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white/95 p-0.5 sm:p-1 shadow-sm dark:border-slate-800 dark:bg-slate-900/95">
           <button
             type="button"
@@ -2571,6 +2728,47 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             <BoxSelect className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Quét chọn</span>
           </button>
+          <div className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700" />
+          <button
+            type="button"
+            onClick={toggleThermalOverlay}
+            aria-pressed={showThermalOverlay}
+            data-testid="thermal-overlay-btn"
+            className={`min-h-[34px] inline-flex items-center gap-1 rounded-md px-2 text-[11px] font-medium cursor-pointer transition-colors ${
+              showThermalOverlay
+                ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/50 dark:text-orange-300'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+            }`}
+            aria-label="Bật tắt lớp phủ nhiệt độ linh kiện"
+            title="Hiển thị bản đồ nhiệt độ (°C) trên linh kiện khi mô phỏng"
+          >
+            <Thermometer className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Nhiệt độ</span>
+          </button>
+        </div>
+
+        {isSimulating && simulationResult && (
+          <div className="sm:order-3 truncate rounded-lg border border-slate-200 bg-white/95 px-2.5 sm:px-3 py-1.5 font-mono text-[11px] sm:text-xs tabular-nums text-slate-700 shadow-sm dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-200">
+            {simulationResult.totalCurrent > 1e-5 && (
+              <span>DC: {formatCurrent(simulationResult.totalCurrent)}</span>
+            )}
+            {simulationResult.totalAcCurrent > 0.005 && (
+              <>
+                {simulationResult.totalCurrent > 1e-5 && (
+                  <span className="mx-1.5 sm:mx-2 text-slate-300 dark:text-slate-600">·</span>
+                )}
+                <span className="text-orange-600 dark:text-orange-400">
+                  AC: {simulationResult.totalAcCurrent.toFixed(2)} A
+                </span>
+              </>
+            )}
+            {simulationResult.totalCurrent <= 1e-5 && simulationResult.totalAcCurrent <= 0.005 && (
+              <span>0.0 mA</span>
+            )}
+            <span className="hidden sm:inline mx-2 text-slate-300 dark:text-slate-600">·</span>
+            <span className="hidden sm:inline">{simulationResult.nodeCount} nút</span>
+          </div>
+        )}
         </div>
 
         {/* Thanh tác vụ nổi khi chọn nhiều linh kiện hoặc đang chọn một nhóm */}
@@ -2586,7 +2784,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           return (
             <div
               data-testid="multi-select-toolbar"
-              className="pointer-events-auto flex items-center gap-1 rounded-lg border border-indigo-200 bg-white/95 px-2 py-1 shadow-md dark:border-indigo-800 dark:bg-slate-900/95"
+              className="pointer-events-auto self-start sm:self-auto sm:order-2 flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-indigo-200 bg-white/95 px-2 py-1 shadow-md dark:border-indigo-800 dark:bg-slate-900/95"
             >
               {selectedComponentIds.length >= 2 && (
                 <>
@@ -2611,56 +2809,68 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   </button>
                 </>
               )}
-              {activeGroupId && (
-                <>
-                  <span className="px-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 truncate max-w-[120px]">
-                    {singleComp?.groupName || 'Nhóm'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => saveGroupTemplate(activeGroupId, singleComp?.groupName)}
-                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer whitespace-nowrap"
-                    title="Lưu nhóm này vào thư viện cục bộ"
-                  >
-                    <BookmarkPlus className="h-3 w-3" />
-                    <span className="hidden sm:inline">Lưu</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => ungroupComponents(activeGroupId)}
-                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300 cursor-pointer whitespace-nowrap"
-                  >
-                    <Unlink className="h-3 w-3" />
-                    <span>Rã nhóm</span>
-                  </button>
-                </>
-              )}
+              {activeGroupId && (() => {
+                const members = components.filter((c) => c.groupId === activeGroupId);
+                const avgScale =
+                  members.length > 0
+                    ? members.reduce((sum, m) => sum + (m.scale ?? 1), 0) / members.length
+                    : 1;
+                return (
+                  <>
+                    <span className="px-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 truncate max-w-[110px]">
+                      {singleComp?.groupName || 'Nhóm'}
+                    </span>
+                    <div className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50/70 dark:border-indigo-800 dark:bg-indigo-950/60">
+                      <button
+                        type="button"
+                        data-testid="group-scale-down"
+                        onClick={() => scaleGroup(activeGroupId, Math.max(0.5, Number((avgScale - 0.1).toFixed(2))))}
+                        className="inline-flex h-[26px] w-[24px] items-center justify-center text-indigo-700 hover:bg-indigo-100 dark:text-indigo-300 dark:hover:bg-indigo-900/60 rounded-l-md cursor-pointer"
+                        title="Thu nhỏ nhóm"
+                        aria-label="Thu nhỏ nhóm"
+                      >
+                        <Minus className="h-3 w-3" />
+                      </button>
+                      <span
+                        data-testid="group-scale-label"
+                        className="min-w-[36px] text-center font-mono text-[10.5px] font-semibold tabular-nums text-indigo-800 dark:text-indigo-200"
+                      >
+                        {Math.round(avgScale * 100)}%
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="group-scale-up"
+                        onClick={() => scaleGroup(activeGroupId, Math.min(2.0, Number((avgScale + 0.1).toFixed(2))))}
+                        className="inline-flex h-[26px] w-[24px] items-center justify-center text-indigo-700 hover:bg-indigo-100 dark:text-indigo-300 dark:hover:bg-indigo-900/60 rounded-r-md cursor-pointer"
+                        title="Phóng to nhóm"
+                        aria-label="Phóng to nhóm"
+                      >
+                        <Plus className="h-3 w-3" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => saveGroupTemplate(activeGroupId, singleComp?.groupName)}
+                      className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer whitespace-nowrap"
+                      title="Lưu nhóm này vào thư viện cục bộ"
+                    >
+                      <BookmarkPlus className="h-3 w-3" />
+                      <span className="hidden sm:inline">Lưu</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => ungroupComponents(activeGroupId)}
+                      className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300 cursor-pointer whitespace-nowrap"
+                    >
+                      <Unlink className="h-3 w-3" />
+                      <span>Rã nhóm</span>
+                    </button>
+                  </>
+                );
+              })()}
             </div>
           );
         })()}
-
-        {isSimulating && simulationResult && (
-          <div className="truncate rounded-lg border border-slate-200 bg-white/95 px-2.5 sm:px-3 py-1.5 font-mono text-[11px] sm:text-xs tabular-nums text-slate-700 shadow-sm dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-200">
-            {simulationResult.totalCurrent > 1e-5 && (
-              <span>DC: {formatCurrent(simulationResult.totalCurrent)}</span>
-            )}
-            {simulationResult.totalAcCurrent > 0.005 && (
-              <>
-                {simulationResult.totalCurrent > 1e-5 && (
-                  <span className="mx-1.5 sm:mx-2 text-slate-300 dark:text-slate-600">·</span>
-                )}
-                <span className="text-orange-600 dark:text-orange-400">
-                  AC: {simulationResult.totalAcCurrent.toFixed(2)} A
-                </span>
-              </>
-            )}
-            {simulationResult.totalCurrent <= 1e-5 && simulationResult.totalAcCurrent <= 0.005 && (
-              <span>0.0 mA</span>
-            )}
-            <span className="hidden sm:inline mx-2 text-slate-300 dark:text-slate-600">·</span>
-            <span className="hidden sm:inline">{simulationResult.nodeCount} nút</span>
-          </div>
-        )}
       </div>
     </div>
   );

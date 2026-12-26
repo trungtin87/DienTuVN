@@ -151,6 +151,11 @@ export function parseProjectJson(raw: string): CircuitProject | null {
         parsed.arduinoCodeByMcu && typeof parsed.arduinoCodeByMcu === 'object'
           ? parsed.arduinoCodeByMcu as Record<string, string>
           : {},
+      plcBlocklyState:
+        parsed.plcBlocklyState && typeof parsed.plcBlocklyState === 'object'
+          ? parsed.plcBlocklyState
+          : null,
+      plcStCode: typeof parsed.plcStCode === 'string' ? parsed.plcStCode : '',
     };
   } catch {
     return null;

@@ -43,3 +43,36 @@ test('buildCircuitBom groups parts, excludes wire_junction from real part count,
   assert.ok(md.includes('Mạch LED thử nghiệm'));
   assert.ok(md.includes('`bat_1:pos` ↔ `res_1:p1`'));
 });
+
+import { computeExportBounds } from '../utils/exportCircuit';
+
+test('computeExportBounds covers components, wires, PCB designators, and Illustrator text with padding', () => {
+  const project: CircuitProject = {
+    project_name: 'Bounds check',
+    version: '1.0',
+    components: [
+      { id: 'bat_1', type: 'battery_9v', x: 100, y: 200, rotation: 0, properties: { voltage: 9, designator: 'BT1' } },
+      { id: 'led_1', type: 'led', x: 400, y: 200, rotation: 0, properties: { color: 'red', designator: 'D1' } },
+    ],
+    wires: [
+      {
+        id: 'w1',
+        from: { componentId: 'bat_1', pin: 'pos' },
+        to: { componentId: 'led_1', pin: 'anode' },
+        color: '#ef4444',
+        waypoints: [{ x: 250, y: 80 }],
+      },
+    ],
+    junctions: [],
+    canvasTexts: [
+      { id: 't1', x: 520, y: 310, text: 'Sơ đồ thử nghiệm', fontSize: 18, color: '#0f172a', rotation: 0 },
+    ],
+  };
+
+  const bounds = computeExportBounds(project, 32, true);
+  assert.ok(bounds.minX < 100 - 32, 'must include left edge of battery + padding');
+  assert.ok(bounds.minY < 80 - 20, 'must include top wire waypoint + padding');
+  assert.ok(bounds.minX + bounds.width > 520 + 80, 'must include Illustrator text width + padding');
+  assert.ok(bounds.minY + bounds.height > 310, 'must include Illustrator text bottom + padding');
+});
+

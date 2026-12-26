@@ -399,20 +399,32 @@ export const ExtraPartSymbol: React.FC<ExtraPartSymbolProps> = ({
     }
 
     case 'ntc': {
-      const tempC = properties.temperatureC ?? 25;
-      const ohms = getNtcResistance(tempC);
+      const ambTemp = properties.temperatureC ?? 25;
+      const liveTemp = isSimulating && simResult?.temperatureC !== undefined ? simResult.temperatureC : ambTemp;
+      const ohms = getNtcResistance(ambTemp);
+      const bodyFill = isBurned ? '#450a0a' : liveTemp >= 75 ? '#dc2626' : liveTemp >= 50 ? '#ea580c' : '#0284c7';
+      const strokeColor = liveTemp >= 75 ? '#991b1b' : liveTemp >= 50 ? '#c2410c' : '#0369a1';
       return (
         <g>
           <line x1={-60} y1={0} x2={-22} y2={0} stroke="#94a3b8" strokeWidth={3} strokeLinecap="round" />
           <line x1={22} y1={0} x2={60} y2={0} stroke="#94a3b8" strokeWidth={3} strokeLinecap="round" />
-          <circle cx={0} cy={0} r={20} fill={isBurned ? '#450a0a' : '#0284c7'} stroke={tempC >= 70 ? '#f97316' : '#0369a1'} strokeWidth={2.2} />
-          <text x={0} y={-2} textAnchor="middle" fill="#fff" fontSize={8} fontWeight={700} className="select-none font-mono">NTC</text>
-          <text x={0} y={9} textAnchor="middle" fill="#fde047" fontSize={7.5} fontWeight={700} className="select-none font-mono">{tempC}°C</text>
-          <g transform={`translate(0, -28) rotate(${-rotation})`}>
+          <circle cx={0} cy={0} r={21} fill={bodyFill} stroke={strokeColor} strokeWidth={2.2} />
+          <text x={0} y={-3} textAnchor="middle" fill="#fff" fontSize={7.5} fontWeight={700} className="select-none font-mono">NTC</text>
+          <text x={0} y={8} textAnchor="middle" fill="#fef08a" fontSize={7.5} fontWeight={700} className="select-none font-mono">
+            {Number.isInteger(liveTemp) ? liveTemp : liveTemp.toFixed(1)}°C
+          </text>
+          <g transform={`translate(0, -29) rotate(${-rotation})`}>
             <text x={0} y={3} textAnchor="middle" style={{ paintOrder: 'stroke' }} className="fill-slate-700 stroke-slate-50 stroke-[3px] dark:fill-slate-200 dark:stroke-slate-950 font-mono select-none" fontSize={9.5} fontWeight={700}>
               {formatResistance(ohms)}
             </text>
           </g>
+          {isSimulating && liveTemp > ambTemp + 0.5 && (
+            <g transform={`translate(0, 29) rotate(${-rotation})`}>
+              <text x={0} y={3} textAnchor="middle" style={{ paintOrder: 'stroke' }} className="fill-orange-600 stroke-slate-50 stroke-[3px] dark:fill-orange-400 dark:stroke-slate-950 font-mono select-none" fontSize={8.5} fontWeight={700}>
+                +{(liveTemp - ambTemp).toFixed(1)}°C
+              </text>
+            </g>
+          )}
         </g>
       );
     }
