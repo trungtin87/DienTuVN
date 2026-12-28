@@ -30,7 +30,9 @@ import {
   type ExportTheme,
   type RenderedExportBundle,
 } from '../../utils/exportCircuit';
+import { useCircuitStore } from '../../store/useCircuitStore';
 import { exportProjectToFile } from '../../utils/storage';
+import { RangeNumberInput } from './RangeNumberInput';
 
 interface ExportModalProps {
   open: boolean;
@@ -53,17 +55,36 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [rendering, setRendering] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [showTitleEditor, setShowTitleEditor] = useState(false);
   const [pngNotice, setPngNotice] = useState<{ tone: 'info' | 'warning'; text: string } | null>(null);
 
-  const report = useMemo(() => (open ? buildCircuitBom(project) : null), [open, project]);
+  const storeTitleBlock = useCircuitStore((s) => s.titleBlock);
+  const updateTitleBlock = useCircuitStore((s) => s.updateTitleBlock);
+  const storeProjectName = useCircuitStore((s) => s.projectName);
+  const setProjectName = useCircuitStore((s) => s.setProjectName);
+
+  const liveProject = useMemo<CircuitProject>(
+    () => ({
+      ...project,
+      project_name: storeProjectName || project.project_name,
+      titleBlock: storeTitleBlock,
+    }),
+    [project, storeProjectName, storeTitleBlock]
+  );
+
+  const report = useMemo(() => (open ? buildCircuitBom(liveProject) : null), [open, liveProject]);
 
   // Mỗi khi mở modal, luôn mặc định Giao diện Sáng để in/xuất rõ nét nhất
   useEffect(() => {
     if (open) {
-      setOptions(DEFAULT_EXPORT_OPTIONS);
+      setOptions({
+        ...DEFAULT_EXPORT_OPTIONS,
+        showTitleBlock: storeTitleBlock.showFrame ?? true,
+      });
       setPreviewZoom('fit');
       setPngNotice(null);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   // Render bản xem trước trực tiếp (chính xác 100% với file sẽ xuất ra)
@@ -73,7 +94,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setRendering(true);
 
     const timer = window.setTimeout(async () => {
-      const bundle = await renderExportCanvasBundle(project, options);
+      const bundle = await renderExportCanvasBundle(liveProject, options);
       if (cancelled) return;
       setPreview(bundle);
       setRendering(false);
@@ -91,7 +112,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, activeTab, project, options]);
+  }, [open, activeTab, liveProject, options]);
 
   if (!open || !report) return null;
 
@@ -111,12 +132,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleExportSvg = () => {
-    const ok = exportCanvasSvgFile(project.project_name, options, project);
+    const ok = exportCanvasSvgFile(liveProject.project_name, options, liveProject);
     onNotify(ok ? 'Đã tải sơ đồ vector SVG sắc nét.' : 'Không tìm thấy vùng vẽ SVG.', ok ? 'success' : 'error');
   };
 
   const handleExportPng = async () => {
-    const res = await exportCanvasPngFile(project, options);
+    const res = await exportCanvasPngFile(liveProject, options);
     if (!res.ok) {
       onNotify('Không thể xuất ảnh PNG.', 'error');
       return;
@@ -141,7 +162,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const handlePrint = async () => {
     setPrinting(true);
     try {
-      const ok = await printCircuitDiagram(project, options);
+      const ok = await printCircuitDiagram(liveProject, options);
       if (!ok) onNotify('Không thể chuẩn bị bản in.', 'error');
     } finally {
       setPrinting(false);
@@ -174,7 +195,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 Xem trước khi xuất / In sơ đồ
               </h2>
               <p className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                {project.project_name}
+                {report.titleBlock.organization} · {report.titleBlock.drawingCode} · {liveProject.project_name}
               </p>
             </div>
             <button
@@ -354,30 +375,34 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
 
               {/* Căn lề Padding */}
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    Căn lề
-                  </span>
-                  <span className="font-mono text-slate-700 dark:text-slate-200">{options.padding} px</span>
-                </div>
-                <input
-                  type="range"
-                  min={16}
-                  max={96}
-                  step={4}
-                  value={options.padding}
-                  onChange={(e) => updateOpt('padding', Number(e.target.value))}
-                  aria-label="Căn lề sơ đồ"
-                  className="w-full accent-sky-600"
-                />
-              </div>
+              <RangeNumberInput
+                id="export-padding"
+                label="Căn lề"
+                min={16}
+                max={96}
+                step={4}
+                unit="px"
+                value={options.padding}
+                onChange={(val) => updateOpt('padding', val)}
+              />
 
               {/* Tùy chọn hiển thị */}
               <div className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Hiển thị khi xuất
                 </p>
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={options.showTitleBlock}
+                    onChange={(e) => {
+                      updateOpt('showTitleBlock', e.target.checked);
+                      updateTitleBlock({ showFrame: e.target.checked });
+                    }}
+                    className="accent-sky-600"
+                  />
+                  <span>Khung tên bản vẽ kỹ thuật</span>
+                </label>
                 <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
                   <input
                     type="checkbox"
@@ -405,6 +430,103 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   />
                   <span>Mã QR dữ liệu JSON (lề dưới)</span>
                 </label>
+              </div>
+
+              {/* Khung tên bản vẽ / Thông tin dự án có thể chỉnh sửa */}
+              <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTitleEditor((v) => !v)}
+                  className="flex w-full items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-600 hover:text-sky-700 dark:text-slate-300 dark:hover:text-sky-300 cursor-pointer"
+                >
+                  <span>Thông tin khung bản vẽ</span>
+                  <span className="font-mono text-[10px] text-sky-600 dark:text-sky-400">
+                    {showTitleEditor ? 'Thu gọn' : 'Chỉnh sửa'}
+                  </span>
+                </button>
+                {showTitleEditor && (
+                  <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] dark:border-slate-700 dark:bg-slate-800/50">
+                    <label className="block space-y-0.5">
+                      <span className="text-slate-500 dark:text-slate-400">Đơn vị / Thương hiệu</span>
+                      <input
+                        type="text"
+                        value={storeTitleBlock.organization ?? 'DIENTUVN'}
+                        onChange={(e) => updateTitleBlock({ organization: e.target.value })}
+                        className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                      />
+                    </label>
+                    <label className="block space-y-0.5">
+                      <span className="text-slate-500 dark:text-slate-400">Tên bản vẽ / Dự án</span>
+                      <input
+                        type="text"
+                        value={storeTitleBlock.drawingTitle ?? storeProjectName}
+                        onChange={(e) => {
+                          updateTitleBlock({ drawingTitle: e.target.value });
+                          setProjectName(e.target.value);
+                        }}
+                        className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                      />
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="block space-y-0.5">
+                        <span className="text-slate-500 dark:text-slate-400">Mã bản vẽ</span>
+                        <input
+                          type="text"
+                          value={storeTitleBlock.drawingCode ?? 'DVN-001'}
+                          onChange={(e) => updateTitleBlock({ drawingCode: e.target.value })}
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                        />
+                      </label>
+                      <label className="block space-y-0.5">
+                        <span className="text-slate-500 dark:text-slate-400">Phiên bản</span>
+                        <input
+                          type="text"
+                          value={storeTitleBlock.revision ?? '1.0'}
+                          onChange={(e) => updateTitleBlock({ revision: e.target.value })}
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                        />
+                      </label>
+                    </div>
+                    <label className="block space-y-0.5">
+                      <span className="text-slate-500 dark:text-slate-400">Ngày lập</span>
+                      <input
+                        type="date"
+                        value={storeTitleBlock.date ?? new Date().toISOString().slice(0, 10)}
+                        onChange={(e) => updateTitleBlock({ date: e.target.value })}
+                        className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                      />
+                    </label>
+                    <label className="block space-y-0.5">
+                      <span className="text-slate-500 dark:text-slate-400">Tác giả ứng dụng</span>
+                      <input
+                        type="text"
+                        value={storeTitleBlock.author ?? 'Bùi Trung Tín (f5tc5t87)'}
+                        onChange={(e) => updateTitleBlock({ author: e.target.value })}
+                        className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                      />
+                    </label>
+                    <label className="block space-y-0.5">
+                      <span className="text-slate-500 dark:text-slate-400">Người thiết kế</span>
+                      <input
+                        type="text"
+                        placeholder="Nhập tên của bạn..."
+                        value={storeTitleBlock.designer ?? ''}
+                        onChange={(e) => updateTitleBlock({ designer: e.target.value })}
+                        className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                      />
+                    </label>
+                    <label className="block space-y-0.5">
+                      <span className="text-slate-500 dark:text-slate-400">Ghi chú kỹ thuật</span>
+                      <textarea
+                        rows={2}
+                        placeholder="Ghi chú thi công, bảo vệ, áp suất..."
+                        value={storeTitleBlock.notes ?? ''}
+                        onChange={(e) => updateTitleBlock({ notes: e.target.value })}
+                        className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                      />
+                    </label>
+                  </div>
+                )}
               </div>
 
               {pngNotice && (
@@ -455,7 +577,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    exportProjectToFile(project);
+                    exportProjectToFile(liveProject);
                     onNotify('Đã xuất file mạch JSON.', 'success');
                   }}
                   className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
@@ -469,7 +591,22 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         ) : (
           /* Tab 2: Danh sách linh kiện (BOM) & Xuất báo cáo */
           <div className="max-h-[75vh] overflow-y-auto p-5 space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] dark:border-sky-900/60 dark:bg-sky-950/30">
+              <div className="min-w-0">
+                <span className="font-bold text-sky-900 dark:text-sky-200">
+                  {report.titleBlock.organization}
+                </span>
+                <span className="mx-1.5 text-slate-400">·</span>
+                <span className="font-medium text-slate-700 dark:text-slate-200">
+                  {report.titleBlock.drawingTitle}
+                </span>
+              </div>
+              <div className="font-mono text-[10.5px] text-slate-600 dark:text-slate-300">
+                {report.titleBlock.drawingCode} · Rev {report.titleBlock.revision} · {report.titleBlock.author}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
                 <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Tổng linh kiện</p>
                 <p className="font-mono text-base font-bold text-slate-900 dark:text-white">{report.totalParts}</p>
@@ -479,8 +616,26 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <p className="font-mono text-base font-bold text-sky-600 dark:text-sky-400">{report.uniqueTypes}</p>
               </div>
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
-                <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Đoạn dây</p>
-                <p className="font-mono text-base font-bold text-emerald-600 dark:text-emerald-400">{report.totalWires}</p>
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Dây dẫn điện</p>
+                <p className="font-mono text-base font-bold text-emerald-600 dark:text-emerald-400">
+                  {report.totalWires}
+                  {report.totalWireLengthM > 0 && (
+                    <span className="ml-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                      ({report.totalWireLengthM}m)
+                    </span>
+                  )}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Đường ống nước</p>
+                <p className="font-mono text-base font-bold text-cyan-600 dark:text-cyan-400">
+                  {report.totalPipes}
+                  {report.totalPipeLengthM > 0 && (
+                    <span className="ml-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                      ({report.totalPipeLengthM}m)
+                    </span>
+                  )}
+                </p>
               </div>
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
                 <p className="text-[10.5px] text-slate-500 dark:text-slate-400">Nút nối điện</p>
@@ -492,7 +647,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  exportBomCsvFile(project);
+                  exportBomCsvFile(liveProject);
                   onNotify('Đã xuất file Excel/CSV linh kiện.', 'success');
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
@@ -503,7 +658,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  exportBomJsonFile(project);
+                  exportBomJsonFile(liveProject);
                   onNotify('Đã xuất file BOM JSON.', 'success');
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
@@ -514,7 +669,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  exportBomReportFile(project);
+                  exportBomReportFile(liveProject);
                   onNotify('Đã xuất báo cáo mạch & linh kiện (.md).', 'success');
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
@@ -538,7 +693,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   Chưa có linh kiện nào trong mạch thiết kế.
                 </p>
               ) : (
-                <div className="max-h-64 overflow-y-auto">
+                <div className="max-h-56 overflow-y-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="sticky top-0 bg-slate-100 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                       <tr>
@@ -564,6 +719,76 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </div>
               )}
             </div>
+
+            {(report.wireSummary.length > 0 || report.pipeSummary.length > 0) && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {report.wireSummary.length > 0 && (
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+                    <div className="bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+                      Tổng hợp dây dẫn điện ({report.totalWires} đoạn)
+                    </div>
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800/70 dark:text-slate-400">
+                        <tr>
+                          <th className="px-2.5 py-1 font-medium">Màu</th>
+                          <th className="px-2.5 py-1 font-medium">mm²</th>
+                          <th className="px-2.5 py-1 font-medium text-right">SL</th>
+                          <th className="px-2.5 py-1 font-medium text-right">Chiều dài</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                        {report.wireSummary.map((w) => (
+                          <tr key={`${w.color}-${w.gaugeMm2}`}>
+                            <td className="px-2.5 py-1 flex items-center gap-1.5">
+                              <span
+                                className="inline-block h-2.5 w-2.5 rounded-full border border-slate-300"
+                                style={{ backgroundColor: w.color }}
+                              />
+                              <span className="truncate">{w.color}</span>
+                            </td>
+                            <td className="px-2.5 py-1">{w.gaugeMm2}</td>
+                            <td className="px-2.5 py-1 text-right">{w.count}</td>
+                            <td className="px-2.5 py-1 text-right">
+                              {w.totalLengthM > 0 ? `${w.totalLengthM} m` : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {report.pipeSummary.length > 0 && (
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+                    <div className="bg-cyan-50 px-3 py-1.5 text-[11px] font-semibold text-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">
+                      Tổng hợp đường ống nước ({report.totalPipes} đoạn)
+                    </div>
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800/70 dark:text-slate-400">
+                        <tr>
+                          <th className="px-2.5 py-1 font-medium">Vật liệu</th>
+                          <th className="px-2.5 py-1 font-medium">Quy cách</th>
+                          <th className="px-2.5 py-1 font-medium text-right">SL</th>
+                          <th className="px-2.5 py-1 font-medium text-right">Chiều dài</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                        {report.pipeSummary.map((p) => (
+                          <tr key={`${p.material}-${p.diameterMm}-${p.wallMm}`}>
+                            <td className="px-2.5 py-1 font-sans">{p.material}</td>
+                            <td className="px-2.5 py-1">Ø{p.diameterMm}×{p.wallMm}mm</td>
+                            <td className="px-2.5 py-1 text-right">{p.count}</td>
+                            <td className="px-2.5 py-1 text-right">
+                              {p.totalLengthM > 0 ? `${p.totalLengthM} m` : 'MĐ'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

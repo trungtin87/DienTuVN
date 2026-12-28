@@ -40,7 +40,10 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps --no-audit --no-fund
+            npm ci --legacy-peer-deps --no-audit --no-fund || {
+              echo "::warning::package-lock.json chưa đồng bộ với package.json, chuyển sang npm install để tiếp tục deploy."
+              npm install --legacy-peer-deps --no-audit --no-fund
+            }
           else
             npm install --legacy-peer-deps --no-audit --no-fund
           fi

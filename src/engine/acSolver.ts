@@ -1,7 +1,7 @@
 import { getPinKey } from './componentMeta';
-import type { CircuitGraph } from './graph';
-import { getNtcResistance } from './physics';
-import type { CircuitComponent, Wire } from './types';
+import { buildCircuitGraph, type CircuitGraph } from './graph';
+import { computeWireResistanceOhm, getNtcResistance } from './physics';
+import type { CircuitComponent, Wire, WireJunction } from './types';
 
 export interface Complex {
   re: number;
@@ -97,6 +97,12 @@ export interface AcDomainResult {
   /** Wire ID -> AC RMS current magnitude & whether energized by AC */
   wireCurrents: Record<string, number>;
   wireIsAc: Record<string, boolean>;
+  /** Wire ID -> copper wire resistance (Ohm) when lengthM > 0 */
+  wireResistances: Record<string, number>;
+  /** Wire ID -> voltage drop (V RMS) across resistive wire */
+  wireVoltageDrops: Record<string, number>;
+  /** Wire ID -> resistive power loss (W) = I² * R */
+  wirePowerLosses: Record<string, number>;
   /** Motor 3P phase status */
   motor3pStates: Record<string, 'off' | 'running' | 'phase_loss'>;
 }
@@ -113,7 +119,8 @@ export function solveAcDomain(
   dcCoilEnergized: Record<string, boolean>,
   timerActiveIds: Record<string, boolean> = {},
   triacGateActiveIds: Record<string, boolean> = {},
-  floatSwitchStates: Record<string, boolean> = {}
+  floatSwitchStates: Record<string, boolean> = {},
+  junctions: WireJunction[] = []
 ): AcDomainResult {
   const empty: AcDomainResult = {
     hasAcSources: false,
@@ -130,6 +137,9 @@ export function solveAcDomain(
     bridgeAcVoltages: {},
     wireCurrents: {},
     wireIsAc: {},
+    wireResistances: {},
+    wireVoltageDrops: {},
+    wirePowerLosses: {},
     motor3pStates: {},
   };
 
@@ -137,6 +147,20 @@ export function solveAcDomain(
     (c) => c.type === 'ac_source_1p' || c.type === 'ac_source_3p'
   );
   if (!hasAcSource || graph.nodeCount === 0) return empty;
+
+  // Chỉ tách nút điện AC khi thực sự có dây điện đặt chiều dài > 0 (giữ nguyên tốc độ & độ chính xác mặc định)
+  const resistiveAcWires = wires.filter(
+    (w) => w.kind !== 'pipe' && !w.burned && (w.lengthM ?? 0) > 0
+  );
+  const resistiveWireIds = new Set(resistiveAcWires.map((w) => w.id));
+  const activeGraph =
+    resistiveAcWires.length > 0
+      ? buildCircuitGraph(
+          components,
+          wires.filter((w) => !resistiveWireIds.has(w.id)),
+          junctions
+        )
+      : graph;
 
   const acFreq = 50;
   const omega = 2 * Math.PI * acFreq;
@@ -147,7 +171,7 @@ export function solveAcDomain(
     (c) => c.type === 'ac_source_1p' || c.type === 'ac_source_3p'
   );
   if (firstAc) {
-    acRefNode = graph.pinToNode[getPinKey(firstAc.id, 'n')] ?? -1;
+    acRefNode = activeGraph.pinToNode[getPinKey(firstAc.id, 'n')] ?? -1;
   }
   if (acRefNode < 0) acRefNode = 0;
 
@@ -162,7 +186,7 @@ export function solveAcDomain(
   } | null => {
     // Allow extra internal star-neutral nodes for 3-phase motors
     const motor3pStarNodes: Record<string, number> = {};
-    let totalNodes = graph.nodeCount;
+    let totalNodes = activeGraph.nodeCount;
     for (const c of components) {
       if (c.type === 'motor_3p') {
         motor3pStarNodes[c.id] = totalNodes++;
@@ -203,16 +227,16 @@ export function solveAcDomain(
     for (const c of components) {
       if (c.type === 'ac_source_1p') {
         const vRms = Math.max(1, c.properties.voltage ?? 220);
-        const nL = graph.pinToNode[getPinKey(c.id, 'l')];
-        const nN = graph.pinToNode[getPinKey(c.id, 'n')];
+        const nL = activeGraph.pinToNode[getPinKey(c.id, 'l')];
+        const nN = activeGraph.pinToNode[getPinKey(c.id, 'n')];
         addVs(c.id, 'l', nL, nN, { re: vRms, im: 0 });
       } else if (c.type === 'ac_source_3p') {
         const vLine = Math.max(1, c.properties.voltage ?? 380);
         const vPhase = vLine / Math.sqrt(3);
-        const n1 = graph.pinToNode[getPinKey(c.id, 'l1')];
-        const n2 = graph.pinToNode[getPinKey(c.id, 'l2')];
-        const n3 = graph.pinToNode[getPinKey(c.id, 'l3')];
-        const nN = graph.pinToNode[getPinKey(c.id, 'n')];
+        const n1 = activeGraph.pinToNode[getPinKey(c.id, 'l1')];
+        const n2 = activeGraph.pinToNode[getPinKey(c.id, 'l2')];
+        const n3 = activeGraph.pinToNode[getPinKey(c.id, 'l3')];
+        const nN = activeGraph.pinToNode[getPinKey(c.id, 'n')];
         const ang2 = (-2 * Math.PI) / 3;
         const ang3 = (2 * Math.PI) / 3;
         addVs(c.id, 'l1', n1, nN, { re: vPhase, im: 0 });
@@ -221,8 +245,8 @@ export function solveAcDomain(
       } else if (c.type === 'transformer') {
         const vSec = transformerVsec[c.id];
         if (vSec && cAbs(vSec) > 0.1) {
-          const ns1 = graph.pinToNode[getPinKey(c.id, 's1')];
-          const ns2 = graph.pinToNode[getPinKey(c.id, 's2')];
+          const ns1 = activeGraph.pinToNode[getPinKey(c.id, 's1')];
+          const ns2 = activeGraph.pinToNode[getPinKey(c.id, 's2')];
           addVs(c.id, 'sec', ns1, ns2, vSec, 0.5);
         }
       }
@@ -264,109 +288,109 @@ export function solveAcDomain(
         case 'cb_1p': {
           const on = Boolean(c.properties.closed) && !c.properties.tripped;
           const r = on ? R_CONTACT_ON : R_CONTACT_OFF;
-          stampR(graph.pinToNode[getPinKey(c.id, 'l_in')], graph.pinToNode[getPinKey(c.id, 'l_out')], r);
-          stampR(graph.pinToNode[getPinKey(c.id, 'n_in')], graph.pinToNode[getPinKey(c.id, 'n_out')], r);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'l_in')], activeGraph.pinToNode[getPinKey(c.id, 'l_out')], r);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'n_in')], activeGraph.pinToNode[getPinKey(c.id, 'n_out')], r);
           break;
         }
         case 'cb_3p': {
           const on = Boolean(c.properties.closed) && !c.properties.tripped;
           const r = on ? R_CONTACT_ON : R_CONTACT_OFF;
-          stampR(graph.pinToNode[getPinKey(c.id, 'l1_in')], graph.pinToNode[getPinKey(c.id, 'l1_out')], r);
-          stampR(graph.pinToNode[getPinKey(c.id, 'l2_in')], graph.pinToNode[getPinKey(c.id, 'l2_out')], r);
-          stampR(graph.pinToNode[getPinKey(c.id, 'l3_in')], graph.pinToNode[getPinKey(c.id, 'l3_out')], r);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'l1_in')], activeGraph.pinToNode[getPinKey(c.id, 'l1_out')], r);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'l2_in')], activeGraph.pinToNode[getPinKey(c.id, 'l2_out')], r);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'l3_in')], activeGraph.pinToNode[getPinKey(c.id, 'l3_out')], r);
           break;
         }
         case 'relay': {
           const isOn = Boolean(energized[c.id]);
-          const nCom = graph.pinToNode[getPinKey(c.id, 'com')];
-          const nNo = graph.pinToNode[getPinKey(c.id, 'no')];
-          const nNc = graph.pinToNode[getPinKey(c.id, 'nc')];
+          const nCom = activeGraph.pinToNode[getPinKey(c.id, 'com')];
+          const nNo = activeGraph.pinToNode[getPinKey(c.id, 'no')];
+          const nNc = activeGraph.pinToNode[getPinKey(c.id, 'nc')];
           stampR(nCom, nNo, isOn ? R_CONTACT_ON : R_CONTACT_OFF);
           stampR(nCom, nNc, isOn ? R_CONTACT_OFF : R_CONTACT_ON);
           if ((c.properties.coilVoltage ?? 5) >= 110) {
-            stampR(graph.pinToNode[getPinKey(c.id, 'a1')], graph.pinToNode[getPinKey(c.id, 'a2')], 1800);
+            stampR(activeGraph.pinToNode[getPinKey(c.id, 'a1')], activeGraph.pinToNode[getPinKey(c.id, 'a2')], 1800);
           }
           break;
         }
         case 'contactor': {
           const isOn = Boolean(energized[c.id]);
           const r = isOn ? R_CONTACT_ON : R_CONTACT_OFF;
-          stampR(graph.pinToNode[getPinKey(c.id, 'l1_in')], graph.pinToNode[getPinKey(c.id, 'l1_out')], r);
-          stampR(graph.pinToNode[getPinKey(c.id, 'l2_in')], graph.pinToNode[getPinKey(c.id, 'l2_out')], r);
-          stampR(graph.pinToNode[getPinKey(c.id, 'l3_in')], graph.pinToNode[getPinKey(c.id, 'l3_out')], r);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'l1_in')], activeGraph.pinToNode[getPinKey(c.id, 'l1_out')], r);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'l2_in')], activeGraph.pinToNode[getPinKey(c.id, 'l2_out')], r);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'l3_in')], activeGraph.pinToNode[getPinKey(c.id, 'l3_out')], r);
           if ((c.properties.coilVoltage ?? 24) >= 110) {
-            stampR(graph.pinToNode[getPinKey(c.id, 'a1')], graph.pinToNode[getPinKey(c.id, 'a2')], 1500);
+            stampR(activeGraph.pinToNode[getPinKey(c.id, 'a1')], activeGraph.pinToNode[getPinKey(c.id, 'a2')], 1500);
           }
           break;
         }
         case 'fuse': {
           const on = !c.properties.blown && !c.properties.burned;
-          stampR(graph.pinToNode[getPinKey(c.id, 'p1')], graph.pinToNode[getPinKey(c.id, 'p2')], on ? R_CONTACT_ON : R_CONTACT_OFF);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'p1')], activeGraph.pinToNode[getPinKey(c.id, 'p2')], on ? R_CONTACT_ON : R_CONTACT_OFF);
           break;
         }
         case 'rccb': {
           const on = Boolean(c.properties.closed) && !c.properties.tripped;
           const r = on ? R_CONTACT_ON : R_CONTACT_OFF;
-          stampR(graph.pinToNode[getPinKey(c.id, 'l_in')], graph.pinToNode[getPinKey(c.id, 'l_out')], r);
-          stampR(graph.pinToNode[getPinKey(c.id, 'n_in')], graph.pinToNode[getPinKey(c.id, 'n_out')], r);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'l_in')], activeGraph.pinToNode[getPinKey(c.id, 'l_out')], r);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'n_in')], activeGraph.pinToNode[getPinKey(c.id, 'n_out')], r);
           break;
         }
         case 'overload_relay': {
           const tripped = Boolean(c.properties.tripped);
-          stampR(graph.pinToNode[getPinKey(c.id, 'l_in')], graph.pinToNode[getPinKey(c.id, 'l_out')], R_CONTACT_ON);
-          stampR(graph.pinToNode[getPinKey(c.id, 'nc1')], graph.pinToNode[getPinKey(c.id, 'nc2')], tripped ? R_CONTACT_OFF : R_CONTACT_ON);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'l_in')], activeGraph.pinToNode[getPinKey(c.id, 'l_out')], R_CONTACT_ON);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'nc1')], activeGraph.pinToNode[getPinKey(c.id, 'nc2')], tripped ? R_CONTACT_OFF : R_CONTACT_ON);
           break;
         }
         case 'ssr': {
           const isOn = Boolean(energized[c.id]);
-          stampR(graph.pinToNode[getPinKey(c.id, 'ac1')], graph.pinToNode[getPinKey(c.id, 'ac2')], isOn ? 0.15 : R_CONTACT_OFF);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'ac1')], activeGraph.pinToNode[getPinKey(c.id, 'ac2')], isOn ? 0.15 : R_CONTACT_OFF);
           break;
         }
         case 'timer_relay': {
           const contactClosed = Boolean(timerActiveIds[c.id]);
-          stampR(graph.pinToNode[getPinKey(c.id, 'com')], graph.pinToNode[getPinKey(c.id, 'no')], contactClosed ? R_CONTACT_ON : R_CONTACT_OFF);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'com')], activeGraph.pinToNode[getPinKey(c.id, 'no')], contactClosed ? R_CONTACT_ON : R_CONTACT_OFF);
           if ((c.properties.coilVoltage ?? 24) >= 110) {
-            stampR(graph.pinToNode[getPinKey(c.id, 'a1')], graph.pinToNode[getPinKey(c.id, 'a2')], 1800);
+            stampR(activeGraph.pinToNode[getPinKey(c.id, 'a1')], activeGraph.pinToNode[getPinKey(c.id, 'a2')], 1800);
           }
           break;
         }
         case 'limit_switch': {
           const act = Boolean(c.properties.closed);
-          const nCom = graph.pinToNode[getPinKey(c.id, 'com')];
-          stampR(nCom, graph.pinToNode[getPinKey(c.id, 'no')], act ? R_CONTACT_ON : R_CONTACT_OFF);
-          stampR(nCom, graph.pinToNode[getPinKey(c.id, 'nc')], act ? R_CONTACT_OFF : R_CONTACT_ON);
+          const nCom = activeGraph.pinToNode[getPinKey(c.id, 'com')];
+          stampR(nCom, activeGraph.pinToNode[getPinKey(c.id, 'no')], act ? R_CONTACT_ON : R_CONTACT_OFF);
+          stampR(nCom, activeGraph.pinToNode[getPinKey(c.id, 'nc')], act ? R_CONTACT_OFF : R_CONTACT_ON);
           break;
         }
         case 'float_switch': {
           const act = Boolean(floatSwitchStates[c.id]);
-          const nCom = graph.pinToNode[getPinKey(c.id, 'com')];
-          stampR(nCom, graph.pinToNode[getPinKey(c.id, 'no')], act ? R_CONTACT_ON : R_CONTACT_OFF);
-          stampR(nCom, graph.pinToNode[getPinKey(c.id, 'nc')], act ? R_CONTACT_OFF : R_CONTACT_ON);
+          const nCom = activeGraph.pinToNode[getPinKey(c.id, 'com')];
+          stampR(nCom, activeGraph.pinToNode[getPinKey(c.id, 'no')], act ? R_CONTACT_ON : R_CONTACT_OFF);
+          stampR(nCom, activeGraph.pinToNode[getPinKey(c.id, 'nc')], act ? R_CONTACT_OFF : R_CONTACT_ON);
           break;
         }
         case 'ntc': {
           stampR(
-            graph.pinToNode[getPinKey(c.id, 'p1')],
-            graph.pinToNode[getPinKey(c.id, 'p2')],
+            activeGraph.pinToNode[getPinKey(c.id, 'p1')],
+            activeGraph.pinToNode[getPinKey(c.id, 'p2')],
             getNtcResistance(c.properties.temperatureC ?? 25)
           );
           break;
         }
         case 'triac': {
           const on = Boolean(triacGateActiveIds[c.id]) || Boolean(c.properties.closed);
-          stampR(graph.pinToNode[getPinKey(c.id, 'mt1')], graph.pinToNode[getPinKey(c.id, 'mt2')], on ? 0.4 : R_CONTACT_OFF);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'mt1')], activeGraph.pinToNode[getPinKey(c.id, 'mt2')], on ? 0.4 : R_CONTACT_OFF);
           break;
         }
         case 'bridge_rectifier': {
-          stampR(graph.pinToNode[getPinKey(c.id, 'ac1')], graph.pinToNode[getPinKey(c.id, 'ac2')], 680);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'ac1')], activeGraph.pinToNode[getPinKey(c.id, 'ac2')], 680);
           break;
         }
         case 'switch':
         case 'push_button': {
           const on = Boolean(c.properties.closed);
           stampR(
-            graph.pinToNode[getPinKey(c.id, 'p1')],
-            graph.pinToNode[getPinKey(c.id, 'p2')],
+            activeGraph.pinToNode[getPinKey(c.id, 'p1')],
+            activeGraph.pinToNode[getPinKey(c.id, 'p2')],
             on ? R_CONTACT_ON : R_CONTACT_OFF
           );
           break;
@@ -375,7 +399,7 @@ export function solveAcDomain(
           const p = Math.max(5, c.properties.ratedPower ?? 60);
           const vRated = Math.max(12, c.properties.ratedVoltage ?? 220);
           const rLamp = (vRated * vRated) / p;
-          stampR(graph.pinToNode[getPinKey(c.id, 'p1')], graph.pinToNode[getPinKey(c.id, 'p2')], rLamp);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'p1')], activeGraph.pinToNode[getPinKey(c.id, 'p2')], rLamp);
           break;
         }
         case 'motor_1p': {
@@ -383,7 +407,7 @@ export function solveAcDomain(
           const vRated = Math.max(24, c.properties.ratedVoltage ?? 220);
           const lockFactor = c.properties.lockedRotor ? 0.28 : 1;
           const rMotor = ((vRated * vRated) / p) * lockFactor;
-          stampR(graph.pinToNode[getPinKey(c.id, 'l')], graph.pinToNode[getPinKey(c.id, 'n')], rMotor);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'l')], activeGraph.pinToNode[getPinKey(c.id, 'n')], rMotor);
           break;
         }
         case 'motor_3p': {
@@ -393,48 +417,59 @@ export function solveAcDomain(
           // Balanced star-connected phase resistance: P_total = 3 * (V_phase^2 / R_ph) = V_line^2 / R_ph
           const rPhase = ((vRated * vRated) / p) * lockFactor;
           const nStar = motor3pStarNodes[c.id];
-          stampR(graph.pinToNode[getPinKey(c.id, 'u')], nStar, rPhase);
-          stampR(graph.pinToNode[getPinKey(c.id, 'v')], nStar, rPhase);
-          stampR(graph.pinToNode[getPinKey(c.id, 'w')], nStar, rPhase);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'u')], nStar, rPhase);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'v')], nStar, rPhase);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'w')], nStar, rPhase);
           // Tiny leakage to prevent floating star if all 3 phases are disconnected
           stampR(nStar, acRefNode, 1e8);
           break;
         }
         case 'transformer': {
           // Primary magnetizing + load reflection resistance
-          stampR(graph.pinToNode[getPinKey(c.id, 'p1')], graph.pinToNode[getPinKey(c.id, 'p2')], 480);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'p1')], activeGraph.pinToNode[getPinKey(c.id, 'p2')], 480);
           break;
         }
         case 'inductor': {
           const lH = Math.max(1e-6, (c.properties.inductance ?? 100) * 1e-3);
           const xl = omega * lH;
           const z: Complex = { re: 0.5, im: xl };
-          stampY(graph.pinToNode[getPinKey(c.id, 'p1')], graph.pinToNode[getPinKey(c.id, 'p2')], cDiv({ re: 1, im: 0 }, z));
+          stampY(activeGraph.pinToNode[getPinKey(c.id, 'p1')], activeGraph.pinToNode[getPinKey(c.id, 'p2')], cDiv({ re: 1, im: 0 }, z));
           break;
         }
         case 'ac_capacitor': {
           const cF = Math.max(1e-9, (c.properties.capacitance ?? 20) * 1e-6);
           const xc = 1 / (omega * cF);
           const y: Complex = { re: 1e-8, im: 1 / Math.max(0.1, xc) };
-          stampY(graph.pinToNode[getPinKey(c.id, 'p1')], graph.pinToNode[getPinKey(c.id, 'p2')], y);
+          stampY(activeGraph.pinToNode[getPinKey(c.id, 'p1')], activeGraph.pinToNode[getPinKey(c.id, 'p2')], y);
           break;
         }
         case 'resistor': {
           stampR(
-            graph.pinToNode[getPinKey(c.id, 'p1')],
-            graph.pinToNode[getPinKey(c.id, 'p2')],
+            activeGraph.pinToNode[getPinKey(c.id, 'p1')],
+            activeGraph.pinToNode[getPinKey(c.id, 'p2')],
             Math.max(1, c.properties.resistance ?? 330)
           );
           break;
         }
         case 'multimeter': {
           const r = c.properties.mode === 'current' ? 0.05 : 1e8;
-          stampR(graph.pinToNode[getPinKey(c.id, 'pos')], graph.pinToNode[getPinKey(c.id, 'neg')], r);
+          stampR(activeGraph.pinToNode[getPinKey(c.id, 'pos')], activeGraph.pinToNode[getPinKey(c.id, 'neg')], r);
           break;
         }
         default:
           break;
       }
+    }
+
+    // Gán điện trở dây đồng thực tế cho các dây AC có đặt chiều dài > 0
+    for (const w of resistiveAcWires) {
+      const rWire = computeWireResistanceOhm(w.lengthM, w.gaugeMm2);
+      if (rWire <= 0) continue;
+      stampR(
+        activeGraph.pinToNode[getPinKey(w.from.componentId, w.from.pin)],
+        activeGraph.pinToNode[getPinKey(w.to.componentId, w.to.pin)],
+        rWire
+      );
     }
 
     for (const s of sources) {
@@ -479,8 +514,8 @@ export function solveAcDomain(
 
     for (const c of components) {
       if (c.type === 'transformer') {
-        const np1 = graph.pinToNode[getPinKey(c.id, 'p1')];
-        const np2 = graph.pinToNode[getPinKey(c.id, 'p2')];
+        const np1 = activeGraph.pinToNode[getPinKey(c.id, 'p1')];
+        const np2 = activeGraph.pinToNode[getPinKey(c.id, 'p2')];
         const vPri = cSub(pass.nodePhasors[np1] ?? { re: 0, im: 0 }, pass.nodePhasors[np2] ?? { re: 0, im: 0 });
         const priRated = Math.max(1, c.properties.voltage ?? 220);
         const secRated = Math.max(1, c.properties.secondaryVoltage ?? 12);
@@ -495,8 +530,8 @@ export function solveAcDomain(
         (c.type === 'relay' || c.type === 'contactor' || c.type === 'timer_relay') &&
         (c.properties.coilVoltage ?? 0) >= 110
       ) {
-        const na1 = graph.pinToNode[getPinKey(c.id, 'a1')];
-        const na2 = graph.pinToNode[getPinKey(c.id, 'a2')];
+        const na1 = activeGraph.pinToNode[getPinKey(c.id, 'a1')];
+        const na2 = activeGraph.pinToNode[getPinKey(c.id, 'a2')];
         const vCoil = cAbs(
           cSub(pass.nodePhasors[na1] ?? { re: 0, im: 0 }, pass.nodePhasors[na2] ?? { re: 0, im: 0 })
         );
@@ -519,7 +554,7 @@ export function solveAcDomain(
 
   // Populate pin voltages & phasors
   const acActiveNodes = new Set<number>();
-  for (const [pinKey, nodeIdx] of Object.entries(graph.pinToNode)) {
+  for (const [pinKey, nodeIdx] of Object.entries(activeGraph.pinToNode)) {
     const ph = pass.nodePhasors[nodeIdx] ?? { re: 0, im: 0 };
     const mag = cAbs(ph);
     empty.pinPhasors[pinKey] = ph;
@@ -735,7 +770,7 @@ export function solveAcDomain(
   for (const w of wires) {
     if (w.burned) continue;
     const kFrom = getPinKey(w.from.componentId, w.from.pin);
-    const nFrom = graph.pinToNode[kFrom];
+    const nFrom = activeGraph.pinToNode[kFrom];
     const fromComp = components.find((c) => c.id === w.from.componentId);
     const toComp = components.find((c) => c.id === w.to.componentId);
     const checkAcEnd = (comp: CircuitComponent | undefined, pin: string) =>
@@ -753,25 +788,40 @@ export function solveAcDomain(
             (comp.type === 'triac' && ['mt1', 'mt2'].includes(pin)) ||
             (comp.type === 'bridge_rectifier' && ['ac1', 'ac2'].includes(pin)) ||
             (comp.type === 'relay' && ['com', 'no', 'nc'].includes(pin)) ||
+            comp.type === 'float_switch' ||
             (comp.type === 'contactor' && !['a1', 'a2'].includes(pin)))
       );
     const isAcEndpoint = checkAcEnd(fromComp, w.from.pin) || checkAcEnd(toComp, w.to.pin);
 
     if (isAcEndpoint) {
       empty.wireIsAc[w.id] = true;
-      const iApprox = Math.max(
-        empty.componentCurrents[w.from.componentId] ?? 0,
-        empty.componentCurrents[w.to.componentId] ?? 0
-      );
-      // Only show flowing current when voltage is actually energized or a closed loop is active
-      const hasFlow =
-        iApprox > 0.005 &&
-        (acActiveNodes.has(nFrom) ||
-          fromComp?.type === 'ac_source_1p' ||
-          fromComp?.type === 'ac_source_3p' ||
-          toComp?.type === 'ac_source_1p' ||
-          toComp?.type === 'ac_source_3p');
-      empty.wireCurrents[w.id] = hasFlow ? iApprox : 0;
+      if (resistiveWireIds.has(w.id)) {
+        const rWire = computeWireResistanceOhm(w.lengthM, w.gaugeMm2);
+        const kTo = getPinKey(w.to.componentId, w.to.pin);
+        const phFrom = empty.pinPhasors[kFrom] ?? { re: 0, im: 0 };
+        const phTo = empty.pinPhasors[kTo] ?? { re: 0, im: 0 };
+        const vDrop = cAbs(cSub(phFrom, phTo));
+        const iWire = rWire > 0 ? vDrop / rWire : 0;
+        const pLoss = iWire * iWire * rWire;
+        empty.wireResistances[w.id] = rWire;
+        empty.wireVoltageDrops[w.id] = Math.round(vDrop * 100) / 100;
+        empty.wirePowerLosses[w.id] = Math.round(pLoss * 100) / 100;
+        empty.wireCurrents[w.id] = iWire > 0.005 ? iWire : 0;
+      } else {
+        const iApprox = Math.max(
+          empty.componentCurrents[w.from.componentId] ?? 0,
+          empty.componentCurrents[w.to.componentId] ?? 0
+        );
+        // Only show flowing current when voltage is actually energized or a closed loop is active
+        const hasFlow =
+          iApprox > 0.005 &&
+          (acActiveNodes.has(nFrom) ||
+            fromComp?.type === 'ac_source_1p' ||
+            fromComp?.type === 'ac_source_3p' ||
+            toComp?.type === 'ac_source_1p' ||
+            toComp?.type === 'ac_source_3p');
+        empty.wireCurrents[w.id] = hasFlow ? iApprox : 0;
+      }
     }
   }
 

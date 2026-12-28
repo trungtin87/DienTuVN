@@ -39,6 +39,7 @@ import {
 } from '../../engine/componentMeta';
 import {
   computeMotorSpecs,
+  computeWireResistanceOhm,
   DEFAULT_WIRE_GAUGE,
   FUSE_CURRENT_OPTIONS,
   getDefaultRatedPower,
@@ -78,6 +79,7 @@ import { getDefaultDesignatorOffset } from '../../utils/designator';
 import { getWirePolylinePoints } from '../../utils/wireGeometry';
 import { ExtraMiniPartIcon } from '../parts/ExtraPartSymbol';
 import { ColorPickerControl } from './ColorPickerControl';
+import { RangeNumberInput } from './RangeNumberInput';
 import { SignalScope } from './SignalScope';
 
 const COMPONENT_COLOR_PRESETS = [
@@ -579,6 +581,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     deleteSelected,
     updateWireColor,
     updateWireGauge,
+    updateWireLength,
     updatePipeProps,
     updateWireWaypoints,
     insertJunctionOnWire,
@@ -1105,6 +1108,51 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               </div>
             </div>
 
+            <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
+              <RangeNumberInput
+                id="insp-pipe-length"
+                label="Chiều dài ống"
+                min={0}
+                max={300}
+                step={5}
+                unit="m"
+                valueBadge={
+                  selectedWire.lengthM === undefined
+                    ? '(MĐ ~6m)'
+                    : selectedWire.lengthM === 0
+                      ? '(tắt)'
+                      : undefined
+                }
+                value={selectedWire.lengthM ?? 0}
+                onChange={(val) => updatePipeProps(selectedWire.id, { lengthM: val })}
+              />
+              <div className="grid grid-cols-5 gap-1">
+                {[
+                  { label: 'MĐ', val: undefined },
+                  { label: '0m', val: 0 },
+                  { label: '20m', val: 20 },
+                  { label: '60m', val: 60 },
+                  { label: '150m', val: 150 },
+                ].map((opt) => {
+                  const active = selectedWire.lengthM === opt.val;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => updatePipeProps(selectedWire.id, { lengthM: opt.val })}
+                      className={`rounded-md border py-1 font-mono text-[10.5px] font-medium cursor-pointer ${
+                        active
+                          ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-2.5 font-mono text-[11px] tabular-nums space-y-1.5 dark:border-sky-900/60 dark:bg-sky-950/30">
               <div className="flex justify-between">
                 <span className="text-slate-600 dark:text-slate-400">Áp chịu lực (Barlow):</span>
@@ -1142,10 +1190,21 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-600 dark:text-slate-400">Sụt áp ma sát:</span>
-                    <span className="font-semibold text-slate-900 dark:text-white">
+                    <span
+                      className={`font-semibold ${
+                        (simWire.frictionLossBar ?? 0) >= 0.6
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-slate-900 dark:text-white'
+                      }`}
+                    >
                       {(simWire.frictionLossBar ?? 0).toFixed(2)} bar
                     </span>
                   </div>
+                  {(simWire.frictionLossBar ?? 0) >= 0.6 && (
+                    <p className="text-[10px] font-sans leading-snug text-amber-700 dark:text-amber-300">
+                      Sụt áp cao trên đường ống dài — tăng Ø ống hoặc giảm chiều dài để giữ áp.
+                    </p>
+                  )}
                 </>
               )}
             </div>
@@ -1285,6 +1344,110 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               </div>
             )}
           </div>
+
+          {(() => {
+            const fromComp = components.find((c) => c.id === selectedWire.from.componentId);
+            const toComp = components.find((c) => c.id === selectedWire.to.componentId);
+            const isAcCapable =
+              Boolean(simWire?.isAc) ||
+              [fromComp, toComp].some(
+                (c) =>
+                  c &&
+                  (c.type.startsWith('ac_') ||
+                    c.type.startsWith('cb_') ||
+                    c.type === 'motor_1p' ||
+                    c.type === 'motor_3p' ||
+                    c.type === 'transformer' ||
+                    c.type === 'rccb' ||
+                    c.type === 'contactor' ||
+                    c.type === 'ssr' ||
+                    c.type === 'float_switch' ||
+                    c.type === 'overload_relay')
+              );
+            const lenVal = selectedWire.lengthM ?? 0;
+            const rWire = computeWireResistanceOhm(lenVal, currentGauge);
+            return (
+              <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
+                {isAcCapable ? (
+                  <>
+                    <RangeNumberInput
+                      id="insp-wire-length"
+                      label="Chiều dài dây"
+                      min={0}
+                      max={300}
+                      step={5}
+                      unit="m"
+                      valueBadge={lenVal > 0 ? `(${rWire.toFixed(2)} Ω)` : '(tắt)'}
+                      value={lenVal}
+                      onChange={(v) => updateWireLength(selectedWire.id, v > 0 ? v : undefined)}
+                    />
+                    <div className="grid grid-cols-5 gap-1">
+                      {[
+                        { label: 'Tắt', val: undefined },
+                        { label: '20m', val: 20 },
+                        { label: '50m', val: 50 },
+                        { label: '100m', val: 100 },
+                        { label: '200m', val: 200 },
+                      ].map((opt) => {
+                        const active = (opt.val === undefined && lenVal <= 0) || opt.val === lenVal;
+                        return (
+                          <button
+                            key={opt.label}
+                            type="button"
+                            onClick={() => updateWireLength(selectedWire.id, opt.val)}
+                            className={`rounded-md border py-1 font-mono text-[10.5px] font-medium cursor-pointer ${
+                              active
+                                ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                                : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {isSimulating && simWire && lenVal > 0 && (
+                      <div className="rounded-md border border-slate-200 bg-slate-50 p-2 font-mono text-[10.5px] tabular-nums space-y-1 dark:border-slate-800 dark:bg-slate-900/60">
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Điện trở dây (Cu):</span>
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {(simWire.resistanceOhm ?? rWire).toFixed(3)} Ω
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Sụt áp ΔV:</span>
+                          <span
+                            className={`font-semibold ${
+                              (simWire.voltageDropV ?? 0) >= 10
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-slate-900 dark:text-white'
+                            }`}
+                          >
+                            {(simWire.voltageDropV ?? 0).toFixed(2)} V
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Tổn hao I²·R:</span>
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {(simWire.powerLossW ?? 0).toFixed(2)} W
+                          </span>
+                        </div>
+                        {(simWire.voltageDropV ?? 0) >= 10 && (
+                          <p className="text-[10px] font-sans leading-snug text-amber-700 dark:text-amber-300">
+                            Sụt áp lớn trên dây AC dài — tăng tiết diện (mm²) hoặc giảm chiều dài dây.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                    Mặc định không áp dụng suy hao chiều dài cho dây DC ngắn. Chiều dài được mô phỏng cho đường dây AC và đường ống nước.
+                  </p>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="border-t border-slate-200 pt-3 dark:border-slate-800 space-y-2">
             <div className="flex items-center justify-between text-xs">
@@ -2089,35 +2252,31 @@ export const RightPanel: React.FC<RightPanelProps> = ({
         )}
 
         {selectedComp.type === 'photodiode' && (
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-xs">
-              <span className="text-slate-600 dark:text-slate-300">Cường độ sáng chiếu vào</span>
-              <span className="font-mono font-semibold text-amber-600">{props.lightLevel ?? 50}%</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={props.lightLevel ?? 50}
-              onChange={(e) => updateComponentProperties(selectedComp.id, { lightLevel: Number(e.target.value) }, false)}
-              className="w-full accent-amber-500"
-            />
-          </div>
+          <RangeNumberInput
+            id="insp-pd-light"
+            label="Cường độ sáng chiếu vào"
+            min={0}
+            max={100}
+            step={1}
+            unit="%"
+            accentClassName="accent-amber-500"
+            value={props.lightLevel ?? 50}
+            onChange={(val) => updateComponentProperties(selectedComp.id, { lightLevel: val }, false)}
+          />
         )}
 
         {selectedComp.type === 'flex_sensor' && (
           <div className="space-y-1.5">
-            <div className="flex justify-between text-xs">
-              <span className="text-slate-600 dark:text-slate-300">Góc uốn cong</span>
-              <span className="font-mono font-semibold text-amber-600">{props.bendAngle ?? 0}°</span>
-            </div>
-            <input
-              type="range"
+            <RangeNumberInput
+              id="insp-flex-angle"
+              label="Góc uốn cong"
               min={0}
               max={180}
+              step={1}
+              unit="°"
+              accentClassName="accent-amber-500"
               value={props.bendAngle ?? 0}
-              onChange={(e) => updateComponentProperties(selectedComp.id, { bendAngle: Number(e.target.value) }, false)}
-              className="w-full accent-amber-500"
+              onChange={(val) => updateComponentProperties(selectedComp.id, { bendAngle: val }, false)}
             />
             <p className="font-mono text-[11px] text-slate-500">
               R ≈ {formatResistance(Math.round(10000 + ((props.bendAngle ?? 0) / 180) * 90000))}
@@ -2126,21 +2285,17 @@ export const RightPanel: React.FC<RightPanelProps> = ({
         )}
 
         {selectedComp.type === 'force_sensor' && (
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-xs">
-              <span className="text-slate-600 dark:text-slate-300">Lực nhấn tác dụng</span>
-              <span className="font-mono font-semibold text-orange-600">{(props.forceN ?? 0).toFixed(1)} N</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={10}
-              step={0.5}
-              value={props.forceN ?? 0}
-              onChange={(e) => updateComponentProperties(selectedComp.id, { forceN: Number(e.target.value) }, false)}
-              className="w-full accent-orange-500"
-            />
-          </div>
+          <RangeNumberInput
+            id="insp-force-n"
+            label="Lực nhấn tác dụng"
+            min={0}
+            max={10}
+            step={0.5}
+            unit="N"
+            accentClassName="accent-orange-500"
+            value={props.forceN ?? 0}
+            onChange={(val) => updateComponentProperties(selectedComp.id, { forceN: val }, false)}
+          />
         )}
 
         {selectedComp.type === 'tilt_sensor' && (
@@ -2159,17 +2314,15 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {selectedComp.type === 'tmp36' && (
           <div className="space-y-1.5">
-            <div className="flex justify-between text-xs">
-              <span className="text-slate-600 dark:text-slate-300">Nhiệt độ môi trường</span>
-              <span className="font-mono font-semibold text-sky-600">{props.temperatureC ?? 25}°C</span>
-            </div>
-            <input
-              type="range"
+            <RangeNumberInput
+              id="insp-tmp36-temp"
+              label="Nhiệt độ môi trường"
               min={-40}
               max={125}
+              step={1}
+              unit="°C"
               value={props.temperatureC ?? 25}
-              onChange={(e) => updateComponentProperties(selectedComp.id, { temperatureC: Number(e.target.value) }, false)}
-              className="w-full accent-sky-600"
+              onChange={(val) => updateComponentProperties(selectedComp.id, { temperatureC: val }, false)}
             />
             <p className="font-mono text-[11px] text-slate-500">
               Vout = {(0.5 + 0.01 * (props.temperatureC ?? 25)).toFixed(2)} V (khi cấp nguồn VCC–GND)
@@ -2579,25 +2732,16 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {(selectedComp.type === 'ac_source_1p' || selectedComp.type === 'ac_source_3p') && (
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="insp-ac-v" className="font-medium text-slate-700 dark:text-slate-300">
-                Điện áp RMS (V~ 50Hz)
-              </label>
-              <span className="font-mono font-semibold tabular-nums text-orange-600 dark:text-orange-400">
-                {props.voltage ?? (selectedComp.type === 'ac_source_3p' ? 380 : 220)} V
-              </span>
-            </div>
-            <input
+            <RangeNumberInput
               id="insp-ac-v"
-              type="range"
+              label="Điện áp RMS (50Hz)"
               min={selectedComp.type === 'ac_source_3p' ? 180 : 90}
               max={selectedComp.type === 'ac_source_3p' ? 500 : 300}
               step={5}
+              unit="V~"
+              accentClassName="accent-orange-500"
               value={props.voltage ?? (selectedComp.type === 'ac_source_3p' ? 380 : 220)}
-              onChange={(e) =>
-                updateComponentProperties(selectedComp.id, { voltage: Number(e.target.value) }, false)
-              }
-              className="w-full accent-orange-500"
+              onChange={(val) => updateComponentProperties(selectedComp.id, { voltage: val }, false)}
             />
             <div className="flex gap-1.5">
               {(selectedComp.type === 'ac_source_3p' ? [220, 380, 460] : [110, 220, 280]).map((v) => (
@@ -3125,24 +3269,15 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {selectedComp.type === 'motor_dc' && (
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="insp-mdc-v" className="font-medium text-slate-700 dark:text-slate-300">
-                Điện áp định mức (V)
-              </label>
-              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                {props.voltage ?? 9} V
-              </span>
-            </div>
-            <input
+            <RangeNumberInput
               id="insp-mdc-v"
-              type="range"
+              label="Điện áp định mức"
               min={3}
               max={24}
+              step={1}
+              unit="V"
               value={props.voltage ?? 9}
-              onChange={(e) =>
-                updateComponentProperties(selectedComp.id, { voltage: Number(e.target.value) }, false)
-              }
-              className="w-full accent-sky-600"
+              onChange={(val) => updateComponentProperties(selectedComp.id, { voltage: val }, false)}
             />
             {isSimulating && simComp && (
               <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
@@ -3179,25 +3314,15 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               </div>
               {props.motorHead === 'pump' && (
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <label htmlFor="insp-mdc-power" className="font-medium text-slate-700 dark:text-slate-300">
-                      Công suất bơm DC (W)
-                    </label>
-                    <span className="font-mono font-semibold tabular-nums text-sky-700 dark:text-sky-400">
-                      {props.ratedPower ?? 12} W
-                    </span>
-                  </div>
-                  <input
+                  <RangeNumberInput
                     id="insp-mdc-power"
-                    type="range"
+                    label="Công suất bơm DC"
                     min={5}
                     max={150}
                     step={5}
+                    unit="W"
                     value={Math.min(150, Math.max(5, props.ratedPower ?? 12))}
-                    onChange={(e) =>
-                      updateComponentProperties(selectedComp.id, { ratedPower: Number(e.target.value) }, false)
-                    }
-                    className="w-full accent-sky-600"
+                    onChange={(val) => updateComponentProperties(selectedComp.id, { ratedPower: val }, false)}
                   />
                   <p className="text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
                     Nối cổng hút <strong className="font-mono">IN</strong> vào Bể nước ngầm hoặc bồn còn nước để bơm cấp nước ra <strong className="font-mono">OUT</strong>.
@@ -3468,25 +3593,15 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
               {!isInfinite && (
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <label htmlFor="insp-tank-vol" className="font-medium text-slate-700 dark:text-slate-300">
-                      {isUnderground ? 'Thể tích bể ngầm (L)' : 'Thể tích bồn (L)'}
-                    </label>
-                    <span className="font-mono font-semibold tabular-nums text-sky-700 dark:text-sky-400">
-                      {volL.toLocaleString('vi-VN')} L
-                    </span>
-                  </div>
-                  <input
+                  <RangeNumberInput
                     id="insp-tank-vol"
-                    type="range"
+                    label={isUnderground ? 'Thể tích bể ngầm' : 'Thể tích bồn'}
                     min={200}
                     max={10000}
                     step={100}
+                    unit="L"
                     value={volL}
-                    onChange={(e) =>
-                      updateComponentProperties(selectedComp.id, { tankVolumeLiters: Number(e.target.value) }, false)
-                    }
-                    className="w-full accent-sky-600"
+                    onChange={(val) => updateComponentProperties(selectedComp.id, { tankVolumeLiters: val }, false)}
                   />
                   <div className="grid grid-cols-4 gap-1">
                     {[500, 1000, 2000, 5000].map((v) => (
@@ -3507,52 +3622,29 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </div>
               )}
 
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <label htmlFor="insp-tank-elev" className="font-medium text-slate-700 dark:text-slate-300">
-                    {isUnderground ? 'Độ sâu âm nền (m)' : 'Độ cao đặt bồn (m)'}
-                  </label>
-                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                    {elevM} m
-                  </span>
-                </div>
-                <input
-                  id="insp-tank-elev"
-                  type="range"
-                  min={isUnderground ? -5 : 0}
-                  max={isUnderground ? -0.5 : 20}
-                  step={0.5}
-                  value={elevM}
-                  onChange={(e) =>
-                    updateComponentProperties(selectedComp.id, { tankElevationM: Number(e.target.value) }, false)
-                  }
-                  className={isUnderground ? 'w-full accent-amber-700' : 'w-full accent-sky-600'}
-                />
-              </div>
+              <RangeNumberInput
+                id="insp-tank-elev"
+                label={isUnderground ? 'Độ sâu âm nền' : 'Độ cao đặt bồn'}
+                min={isUnderground ? -5 : 0}
+                max={isUnderground ? -0.5 : 20}
+                step={0.5}
+                unit="m"
+                accentClassName={isUnderground ? 'accent-amber-700' : 'accent-sky-600'}
+                value={elevM}
+                onChange={(val) => updateComponentProperties(selectedComp.id, { tankElevationM: val }, false)}
+              />
 
               {!isInfinite && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <label htmlFor="insp-tank-lvl" className="font-medium text-slate-700 dark:text-slate-300">
-                      Mực nước ban đầu (%)
-                    </label>
-                    <span className="font-mono font-semibold tabular-nums text-sky-700 dark:text-sky-400">
-                      {Math.round(levelPct)}%
-                    </span>
-                  </div>
-                  <input
-                    id="insp-tank-lvl"
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={5}
-                    value={props.waterLevelPct ?? defaultLvl}
-                    onChange={(e) =>
-                      updateComponentProperties(selectedComp.id, { waterLevelPct: Number(e.target.value) }, false)
-                    }
-                    className="w-full accent-sky-600"
-                  />
-                </div>
+                <RangeNumberInput
+                  id="insp-tank-lvl"
+                  label="Mực nước ban đầu"
+                  min={0}
+                  max={100}
+                  step={5}
+                  unit="%"
+                  value={props.waterLevelPct ?? defaultLvl}
+                  onChange={(val) => updateComponentProperties(selectedComp.id, { waterLevelPct: val }, false)}
+                />
               )}
 
               <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-2.5 font-mono text-[11px] tabular-nums space-y-1 dark:border-sky-900/60 dark:bg-sky-950/30">
@@ -3612,27 +3704,16 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 ))}
               </div>
             </div>
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <label htmlFor="insp-sv-orifice" className="font-medium text-slate-700 dark:text-slate-300">
-                  Lỗ van (mm)
-                </label>
-                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                  Ø{props.valveOrificeMm ?? 15} mm
-                </span>
-              </div>
-              <input
-                id="insp-sv-orifice"
-                type="range"
-                min={6}
-                max={40}
-                value={props.valveOrificeMm ?? 15}
-                onChange={(e) =>
-                  updateComponentProperties(selectedComp.id, { valveOrificeMm: Number(e.target.value) }, false)
-                }
-                className="w-full accent-sky-600"
-              />
-            </div>
+            <RangeNumberInput
+              id="insp-sv-orifice"
+              label="Lỗ van"
+              min={6}
+              max={40}
+              step={1}
+              unit="mm"
+              value={props.valveOrificeMm ?? 15}
+              onChange={(val) => updateComponentProperties(selectedComp.id, { valveOrificeMm: val }, false)}
+            />
             {isSimulating && simComp && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 font-mono text-[11px] flex justify-between dark:border-slate-700 dark:bg-slate-800/60">
                 <span className="text-slate-500">Trạng thái van:</span>
@@ -3652,73 +3733,38 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           const curBar = simComp?.pressureBar ?? 0;
           return (
             <div className="space-y-3">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <label htmlFor="insp-sp-open" className="font-medium text-slate-700 dark:text-slate-300">
-                    Độ mở van cơ
-                  </label>
-                  <span className="font-mono font-semibold tabular-nums text-sky-700 dark:text-sky-400">
-                    {openPct}%
-                  </span>
-                </div>
-                <input
-                  id="insp-sp-open"
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={openPct}
-                  onChange={(e) =>
-                    updateComponentProperties(selectedComp.id, { valveOpenPct: Number(e.target.value) }, false)
-                  }
-                  className="w-full accent-sky-600"
-                />
-              </div>
+              <RangeNumberInput
+                id="insp-sp-open"
+                label="Độ mở van cơ"
+                min={0}
+                max={100}
+                step={5}
+                unit="%"
+                value={openPct}
+                onChange={(val) => updateComponentProperties(selectedComp.id, { valveOpenPct: val }, false)}
+              />
 
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <label htmlFor="insp-sp-orifice" className="font-medium text-slate-700 dark:text-slate-300">
-                    Đường kính lỗ péc (mm)
-                  </label>
-                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                    Ø{orificeMm.toFixed(1)} mm
-                  </span>
-                </div>
-                <input
-                  id="insp-sp-orifice"
-                  type="range"
-                  min={1.0}
-                  max={8.0}
-                  step={0.5}
-                  value={orificeMm}
-                  onChange={(e) =>
-                    updateComponentProperties(selectedComp.id, { nozzleOrificeMm: Number(e.target.value) }, false)
-                  }
-                  className="w-full accent-sky-600"
-                />
-              </div>
+              <RangeNumberInput
+                id="insp-sp-orifice"
+                label="Đường kính lỗ péc"
+                min={1.0}
+                max={8.0}
+                step={0.5}
+                unit="mm"
+                value={orificeMm}
+                onChange={(val) => updateComponentProperties(selectedComp.id, { nozzleOrificeMm: val }, false)}
+              />
 
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <label htmlFor="insp-sp-count" className="font-medium text-slate-700 dark:text-slate-300">
-                    Số đầu péc phun
-                  </label>
-                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                    {nozzleCount} péc
-                  </span>
-                </div>
-                <input
-                  id="insp-sp-count"
-                  type="range"
-                  min={1}
-                  max={12}
-                  value={nozzleCount}
-                  onChange={(e) =>
-                    updateComponentProperties(selectedComp.id, { nozzleCount: Number(e.target.value) }, false)
-                  }
-                  className="w-full accent-sky-600"
-                />
-              </div>
+              <RangeNumberInput
+                id="insp-sp-count"
+                label="Số đầu péc phun"
+                min={1}
+                max={12}
+                step={1}
+                unit="péc"
+                value={nozzleCount}
+                onChange={(val) => updateComponentProperties(selectedComp.id, { nozzleCount: val }, false)}
+              />
 
               <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-2.5 font-mono text-[11px] tabular-nums space-y-1 dark:border-sky-900/60 dark:bg-sky-950/30">
                 <div className="flex justify-between">
@@ -3797,72 +3843,41 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </select>
               </div>
 
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <label htmlFor="insp-fs-low" className="font-medium text-slate-700 dark:text-slate-300">
-                    Ngưỡng thấp (%)
-                  </label>
-                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                    {low}%
-                  </span>
-                </div>
-                <input
-                  id="insp-fs-low"
-                  type="range"
-                  min={5}
-                  max={Math.max(10, high - 5)}
-                  value={low}
-                  onChange={(e) =>
-                    updateComponentProperties(selectedComp.id, { floatLowPct: Number(e.target.value) }, false)
-                  }
-                  className="w-full accent-emerald-600"
-                />
-              </div>
+              <RangeNumberInput
+                id="insp-fs-low"
+                label="Ngưỡng thấp"
+                min={5}
+                max={Math.max(10, high - 5)}
+                step={1}
+                unit="%"
+                accentClassName="accent-emerald-600"
+                value={low}
+                onChange={(val) => updateComponentProperties(selectedComp.id, { floatLowPct: val }, false)}
+              />
 
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <label htmlFor="insp-fs-high" className="font-medium text-slate-700 dark:text-slate-300">
-                    Ngưỡng cao (%)
-                  </label>
-                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                    {high}%
-                  </span>
-                </div>
-                <input
-                  id="insp-fs-high"
-                  type="range"
-                  min={Math.min(95, low + 5)}
-                  max={100}
-                  value={high}
-                  onChange={(e) =>
-                    updateComponentProperties(selectedComp.id, { floatHighPct: Number(e.target.value) }, false)
-                  }
-                  className="w-full accent-sky-600"
-                />
-              </div>
+              <RangeNumberInput
+                id="insp-fs-high"
+                label="Ngưỡng cao"
+                min={Math.min(95, low + 5)}
+                max={100}
+                step={1}
+                unit="%"
+                value={high}
+                onChange={(val) => updateComponentProperties(selectedComp.id, { floatHighPct: val }, false)}
+              />
 
               {tanks.length === 0 && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <label htmlFor="insp-fs-simlvl" className="font-medium text-slate-700 dark:text-slate-300">
-                      Mực nước giả lập (%)
-                    </label>
-                    <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                      {manualLvl}%
-                    </span>
-                  </div>
-                  <input
-                    id="insp-fs-simlvl"
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={manualLvl}
-                    onChange={(e) =>
-                      updateComponentProperties(selectedComp.id, { waterLevelPct: Number(e.target.value) }, false)
-                    }
-                    className="w-full accent-orange-500"
-                  />
-                </div>
+                <RangeNumberInput
+                  id="insp-fs-simlvl"
+                  label="Mực nước giả lập"
+                  min={0}
+                  max={100}
+                  step={1}
+                  unit="%"
+                  accentClassName="accent-orange-500"
+                  value={manualLvl}
+                  onChange={(val) => updateComponentProperties(selectedComp.id, { waterLevelPct: val }, false)}
+                />
               )}
 
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] space-y-1 dark:border-slate-700 dark:bg-slate-800/60">
@@ -4409,25 +4424,15 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {selectedComp.type === 'overload_relay' && (
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="insp-ol-trip" className="font-medium text-slate-700 dark:text-slate-300">
-                Ngưỡng dòng quá tải (A)
-              </label>
-              <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">
-                {(props.tripCurrent ?? 4).toFixed(1)} A
-              </span>
-            </div>
-            <input
+            <RangeNumberInput
               id="insp-ol-trip"
-              type="range"
+              label="Ngưỡng dòng quá tải"
               min={0.5}
               max={20}
               step={0.5}
+              unit="A"
               value={props.tripCurrent ?? 4}
-              onChange={(e) =>
-                updateComponentProperties(selectedComp.id, { tripCurrent: Number(e.target.value) }, false)
-              }
-              className="w-full accent-sky-600"
+              onChange={(val) => updateComponentProperties(selectedComp.id, { tripCurrent: val }, false)}
             />
             {props.tripped && (
               <button
@@ -4444,25 +4449,15 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {selectedComp.type === 'timer_relay' && (
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="insp-timer-delay" className="font-medium text-slate-700 dark:text-slate-300">
-                Thời gian trễ (ON-delay)
-              </label>
-              <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">
-                {(props.delaySeconds ?? 2).toFixed(1)} s
-              </span>
-            </div>
-            <input
+            <RangeNumberInput
               id="insp-timer-delay"
-              type="range"
+              label="Thời gian trễ (ON-delay)"
               min={0.5}
               max={10}
               step={0.5}
+              unit="s"
               value={props.delaySeconds ?? 2}
-              onChange={(e) =>
-                updateComponentProperties(selectedComp.id, { delaySeconds: Number(e.target.value) }, false)
-              }
-              className="w-full accent-sky-600"
+              onChange={(val) => updateComponentProperties(selectedComp.id, { delaySeconds: val }, false)}
             />
             <div className="grid grid-cols-4 gap-1">
               {[5, 12, 24, 220].map((v) => (
@@ -4504,25 +4499,16 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {selectedComp.type === 'ntc' && (
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="insp-ntc-temp" className="font-medium text-slate-700 dark:text-slate-300">
-                Nhiệt độ môi trường
-              </label>
-              <span className="font-mono font-semibold text-orange-600 dark:text-orange-400">
-                {props.temperatureC ?? 25} °C
-              </span>
-            </div>
-            <input
+            <RangeNumberInput
               id="insp-ntc-temp"
-              type="range"
+              label="Nhiệt độ môi trường"
               min={-10}
               max={120}
               step={1}
+              unit="°C"
+              accentClassName="accent-orange-500"
               value={props.temperatureC ?? 25}
-              onChange={(e) =>
-                updateComponentProperties(selectedComp.id, { temperatureC: Number(e.target.value) }, false)
-              }
-              className="w-full accent-orange-500"
+              onChange={(val) => updateComponentProperties(selectedComp.id, { temperatureC: val }, false)}
             />
             <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
               Điện trở ước tính: {formatResistance(getNtcResistance(props.temperatureC ?? 25))}

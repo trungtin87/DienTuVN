@@ -161,20 +161,22 @@ export function computePipeFrictionLossBar(
   material: PipeMaterial = 'pvc',
   lengthM = 6
 ): number {
+  const effectiveLen = Number.isFinite(lengthM) ? lengthM : 6;
+  if (effectiveLen <= 0) return 0;
   const od = Math.max(8, Number.isFinite(diameterMm) ? diameterMm : 25);
   const t = Math.max(0.8, Math.min(od * 0.45, Number.isFinite(wallMm) ? wallMm : 2.0));
   const innerD = Math.max(0.004, (od - 2 * t) / 1000);
   if (flowLph <= 1) {
-    return Math.round(Math.max(0.01, (0.025 / innerD) * 0.02) * 100) / 100;
+    return Math.round(Math.max(0.01, (0.025 / innerD) * 0.02 * (effectiveLen / 6)) * 100) / 100;
   }
   const spec = PIPE_MATERIAL_SPECS[material] ?? PIPE_MATERIAL_SPECS.pvc;
   const areaM2 = Math.PI * (innerD / 2) ** 2;
   const velocity = flowLph / 3_600_000 / areaM2;
   const relRough = spec.roughness / 1000 / innerD;
   const frictionFactor = 0.02 + Math.min(0.06, Math.max(0, relRough) * 4);
-  const deltaPa = frictionFactor * (lengthM / innerD) * ((1000 * velocity * velocity) / 2);
+  const deltaPa = frictionFactor * (effectiveLen / innerD) * ((1000 * velocity * velocity) / 2);
   const bar = deltaPa / 1e5;
-  return Math.round(Math.min(2.5, Math.max(0.01, bar)) * 100) / 100;
+  return Math.round(Math.min(12, Math.max(0.01, bar)) * 100) / 100;
 }
 
 /** Kiểm tra linh kiện có phải là bồn/bể chứa nước hay không */
@@ -517,7 +519,8 @@ export function solveHydraulics(
             estFlow,
             pipe.pipeDiameterMm ?? 25,
             pipe.pipeWallMm ?? 2.0,
-            pipe.pipeMaterial ?? 'pvc'
+            pipe.pipeMaterial ?? 'pvc',
+            pipe.lengthM ?? 6
           );
           nextP = Math.max(0, curP - loss);
           // Khi đường ống bị nứt vỡ, thất thoát ~80% áp suất về phía hạ lưu
@@ -766,7 +769,8 @@ export function solveHydraulics(
     const innerD = Math.max(4, diaMm - 2 * wallMm) / 1000;
     const areaM2 = Math.PI * (innerD / 2) ** 2;
     const velocityMs = flowLph > 0 ? Math.round((flowLph / 3_600_000 / areaM2) * 100) / 100 : 0;
-    const frictionLossBar = computePipeFrictionLossBar(flowLph, diaMm, wallMm, mat);
+    const pipeLen = pipe.lengthM ?? 6;
+    const frictionLossBar = computePipeFrictionLossBar(flowLph, diaMm, wallMm, mat, pipeLen);
 
     wireResults[pipe.id] = {
       id: pipe.id,
@@ -777,6 +781,7 @@ export function solveHydraulics(
       pressureBar: Math.round(pBar * 100) / 100,
       velocityMs,
       frictionLossBar,
+      lengthM: pipe.lengthM,
       pipeBurst: burst,
       reverseFlow,
     };
@@ -786,6 +791,12 @@ export function solveHydraulics(
         wireId: pipe.id,
         code: 'pipe_overpressure',
         message: `VỠ ỐNG ${PIPE_MATERIAL_SPECS[mat].label} Ø${diaMm}mm! Áp ${pBar.toFixed(1)} bar > giới hạn ${maxP.toFixed(1)} bar — tụt áp 80% phía sau điểm vỡ.`,
+      });
+    } else if (flowLph > 1 && frictionLossBar >= 0.6) {
+      warnings.push({
+        wireId: pipe.id,
+        code: 'pipe_high_loss',
+        message: `Sụt áp ma sát cao (${frictionLossBar.toFixed(2)} bar) trên ống ${PIPE_MATERIAL_SPECS[mat].label} Ø${diaMm}mm dài ${pipeLen}m — cân nhắc tăng Ø hoặc rút ngắn ống.`,
       });
     }
   }

@@ -5,6 +5,8 @@ import { solveCircuit } from './solver';
 import { compileBlocklyWorkspace, McuBlocklyRunner } from './blocklyRuntime';
 import { generateArduinoCppFromBlockly } from './arduinoBlockly';
 import { generatePlcLadderText, generatePlcStructuredText } from './plcBlockly';
+import { buildCircuitBom, resolveTitleBlock } from '../utils/exportCircuit';
+import { parseProjectJson } from '../utils/storage';
 
 test('Mạch mẫu tổng hợp PLC + Bể ngầm, Bơm nước & Van péc hoạt động đầy đủ và không lỗi chập', () => {
   const preset = CIRCUIT_PRESETS.find((p) => p.id === 'plc_hydraulic_mech_combo');
@@ -348,4 +350,119 @@ test('Phao điện chống tràn / chống cạn tự động đóng cắt máy 
   assert.equal(rDrainCut.components.fs1.status, 'open', 'Chế độ chống cạn: bể ngầm 10% <= 20% phải ngắt bơm');
   assert.equal(rDrainCut.components.m1.pressureBar, 0, 'Bơm bị ngắt bảo vệ chạy khô');
 });
+
+test('Preset ac_pump_float_switch_auto + nhiệt nguồn AC thực tế + suy hao dây AC & ống nước theo chiều dài', () => {
+  const preset = CIRCUIT_PRESETS.find((p) => p.id === 'ac_pump_float_switch_auto');
+  assert.ok(preset, 'Phải có preset ac_pump_float_switch_auto');
+
+  const shortRes = solveCircuit(preset.project.components, preset.project.wires, {
+    dt: 0,
+    tankLevels: { tk_sump: 100, tk_high: 25 },
+  });
+  // Nguồn AC cấp bơm 750W (~3.4A) phải có nhiệt độ thực tế quanh nhiệt độ phòng, KHÔNG vọt lên 140°C
+  const acTemp = shortRes.components.ac_1.temperatureC ?? 999;
+  assert.ok(acTemp >= 25 && acTemp < 45, `Nhiệt độ nguồn AC phải thực tế (< 45°C), nhận ${acTemp}°C`);
+  assert.equal(shortRes.components.fs_1.status, 'closed', 'Mực 25% <= 30% thì phao FS1 đóng cấp bơm');
+  assert.ok((shortRes.components.m_pump.pressureBar ?? 0) > 1.5, 'Bơm M1 phải tạo áp tốt');
+
+  // Kéo dài dây AC (200m, 0.5mm²) -> sụt áp lớn, giảm điện áp, tốc độ và áp suất bơm
+  const longAcWires = preset.project.wires.map((w) =>
+    w.id === 'w_fs_out' || w.id === 'w_n2'
+      ? { ...w, gaugeMm2: 0.5 as const, lengthM: 200 }
+      : w
+  );
+  const longAcRes = solveCircuit(preset.project.components, longAcWires, {
+    dt: 0,
+    tankLevels: { tk_sump: 100, tk_high: 25 },
+  });
+  assert.ok((longAcRes.wires.w_fs_out.resistanceOhm ?? 0) > 6, 'Dây Cu 200m 0.5mm² phải có điện trở ~7Ω');
+  assert.ok((longAcRes.wires.w_fs_out.voltageDropV ?? 0) > 15, 'Dây AC 200m phải sụt áp > 15V');
+  assert.ok((longAcRes.wires.w_fs_out.powerLossW ?? 0) > 30, 'Phải tính tổn hao I²*R trên dây AC');
+  assert.ok(
+    longAcRes.components.m_pump.voltageDrop < shortRes.components.m_pump.voltageDrop - 25,
+    'Điện áp đặt vào bơm phải tụt mạnh khi kéo dây dài'
+  );
+  assert.ok(
+    (longAcRes.components.m_pump.pressureBar ?? 0) < (shortRes.components.m_pump.pressureBar ?? 0),
+    'Sụt áp dây AC làm bơm yếu hơn và giảm áp lực nước'
+  );
+
+  // Kéo dài đường ống đẩy (150m PVC Ø25 dày 2.0mm) -> tăng tổn hao ma sát và giảm áp vào bồn/péc
+  const longPipeWires = preset.project.wires.map((w) =>
+    w.id === 'wp_discharge'
+      ? { ...w, pipeMaterial: 'pvc' as const, pipeDiameterMm: 25, pipeWallMm: 2.0, lengthM: 150 }
+      : w
+  );
+  const longPipeRes = solveCircuit(preset.project.components, longPipeWires, {
+    dt: 0,
+    tankLevels: { tk_sump: 100, tk_high: 25 },
+  });
+  assert.ok(
+    (longPipeRes.wires.wp_discharge.frictionLossBar ?? 0) >
+      (shortRes.wires.wp_discharge.frictionLossBar ?? 0) + 1.0,
+    'Ống dài 150m Ø25 phải suy hao ma sát lớn hơn hẳn ống mặc định'
+  );
+
+  // Đặt chiều dài ống = 0 -> bỏ qua ma sát (0 bar)
+  const zeroPipeWires = preset.project.wires.map((w) =>
+    w.id === 'wp_discharge' ? { ...w, lengthM: 0 } : w
+  );
+  const zeroPipeRes = solveCircuit(preset.project.components, zeroPipeWires, {
+    dt: 0,
+    tankLevels: { tk_sump: 100, tk_high: 25 },
+  });
+  assert.equal(zeroPipeRes.wires.wp_discharge.frictionLossBar, 0, 'lengthM = 0 phải có sụt áp ma sát = 0');
+  assert.ok(
+    longAcRes.warnings.some((w) => w.code === 'wire_voltage_drop' && w.wireId === 'w_fs_out'),
+    'Phải phát cảnh báo wire_voltage_drop khi sụt áp dây AC >= 10V'
+  );
+  assert.ok(
+    longPipeRes.warnings.some((w) => w.code === 'pipe_high_loss' && w.wireId === 'wp_discharge'),
+    'Phải phát cảnh báo pipe_high_loss khi tổn thất ma sát ống >= 0.6 bar'
+  );
+});
+
+test('BOM tách riêng dây dẫn điện và đường ống nước, mặc định khung bản vẽ DIENTUVN / Bùi Trung Tín', () => {
+  const preset = CIRCUIT_PRESETS.find((p) => p.id === 'ac_pump_float_switch_auto');
+  assert.ok(preset, 'Phải có preset ac_pump_float_switch_auto');
+
+  const tb = resolveTitleBlock(preset.project);
+  assert.equal(tb.organization, 'DIENTUVN');
+  assert.equal(tb.author, 'Bùi Trung Tín (f5tc5t87)');
+
+  const customized = {
+    ...preset.project,
+    plcBlocklyState: { blocks: { languageVersion: 0, blocks: [] } },
+    plcStCode: 'Q0 := I0;',
+    titleBlock: {
+      organization: 'DIENTUVN',
+      drawingTitle: 'Trạm bơm tự động A1',
+      drawingCode: 'DVN-108',
+      revision: '2.1',
+      author: 'Bùi Trung Tín (f5tc5t87)',
+      designer: 'Nhóm kỹ thuật',
+    },
+    wires: preset.project.wires.map((w) => {
+      if (w.id === 'w_fs_out') return { ...w, lengthM: 40 };
+      if (w.id === 'wp_discharge') return { ...w, lengthM: 25 };
+      return w;
+    }),
+  };
+
+  const bom = buildCircuitBom(customized);
+  assert.ok(bom.totalWires > 0, 'Phải có dây dẫn điện');
+  assert.ok(bom.totalPipes > 0, 'Phải có đường ống nước');
+  assert.equal(bom.totalWireLengthM, 40, 'Tổng chiều dài dây điện phải là 40m');
+  assert.equal(bom.totalPipeLengthM, 25, 'Tổng chiều dài ống nước phải là 25m');
+  assert.equal(bom.titleBlock.drawingCode, 'DVN-108');
+
+  const reparsed = parseProjectJson(JSON.stringify(customized));
+  assert.ok(reparsed, 'Phải parse lại được JSON dự án');
+  assert.equal(reparsed.plcStCode, 'Q0 := I0;');
+  assert.ok(reparsed.plcBlocklyState, 'Phải giữ nguyên plcBlocklyState');
+  assert.equal(reparsed.titleBlock?.drawingCode, 'DVN-108');
+  assert.equal(reparsed.titleBlock?.designer, 'Nhóm kỹ thuật');
+});
+
+
 

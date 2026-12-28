@@ -14,7 +14,11 @@ function getMiniBlockStyle(comp: CircuitComponent): { fill: string; stroke: stri
   if (comp.type === 'water_tank' || comp.type === 'underground_tank') {
     return { fill: '#0ea5e9', stroke: '#0369a1' };
   }
-  if (comp.type === 'solenoid_valve' || comp.type === 'sprinkler_valve') {
+  if (
+    comp.type === 'solenoid_valve' ||
+    comp.type === 'sprinkler_valve' ||
+    comp.type === 'float_switch'
+  ) {
     return { fill: '#38bdf8', stroke: '#0284c7' };
   }
   if (comp.type === 'lcd_16x2') {

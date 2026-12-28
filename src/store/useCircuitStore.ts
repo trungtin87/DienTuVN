@@ -37,6 +37,7 @@ import type {
   CircuitProject,
   ComponentType,
   CanvasText,
+  DrawingTitleBlock,
   McuRuntimeState,
   PipeMaterial,
   SavedComponentGroup,
@@ -178,6 +179,7 @@ interface CircuitState {
   arduinoCodeByMcu: Record<string, string>;
   plcBlocklyState: Record<string, unknown> | null;
   plcStCode: string;
+  titleBlock: DrawingTitleBlock;
   activeMcuId: string | null;
   codeDrawerOpen: boolean;
   codeDrawerTab: 'blocks' | 'code' | 'plc';
@@ -218,6 +220,7 @@ interface CircuitState {
   setArduinoCodeForMcu: (mcuId: string, code: string) => void;
   setPlcBlocklyState: (state: Record<string, unknown> | null) => void;
   setPlcStCode: (code: string) => void;
+  updateTitleBlock: (patch: Partial<DrawingTitleBlock>) => void;
   setActiveMcuId: (mcuId: string | null) => void;
   setGridMode: (mode: 'dots' | 'lines' | 'dashed' | 'hidden') => void;
   setSnapToGridEnabled: (enabled: boolean) => void;
@@ -279,6 +282,7 @@ interface CircuitState {
   ) => boolean;
   updateWireColor: (id: string, color: string) => void;
   updateWireGauge: (id: string, gaugeMm2: WireGauge) => void;
+  updateWireLength: (id: string, lengthM: number | undefined) => void;
   updatePipeProps: (
     id: string,
     patch: {
@@ -286,6 +290,7 @@ interface CircuitState {
       pipeWallMm?: number;
       pipeMaterial?: PipeMaterial;
       pipeMaxPressureBar?: number;
+      lengthM?: number;
     }
   ) => void;
   updateWireWaypoints: (id: string, waypoints: WireWaypoint[] | undefined, recordHistory?: boolean) => void;
@@ -374,6 +379,19 @@ const initialSavedGroups: SavedComponentGroup[] =
 const initialTheme: 'light' | 'dark' =
   typeof window !== 'undefined' ? loadThemeFromStorage() : 'light';
 
+const DEFAULT_TITLE_BLOCK: DrawingTitleBlock = {
+  organization: 'DIENTUVN',
+  drawingTitle: '',
+  drawingCode: 'DVN-001',
+  revision: '1.0',
+  author: 'Bùi Trung Tín (f5tc5t87)',
+  designer: '',
+  date: new Date().toISOString().slice(0, 10),
+  notes: '',
+  showFrame: true,
+  showOnCanvas: false,
+};
+
 function persist(
   projectName: string,
   components: CircuitComponent[],
@@ -398,6 +416,7 @@ function persist(
       arduinoCodeByMcu: arduinoCodeByMcu ?? live.arduinoCodeByMcu ?? {},
       plcBlocklyState: live.plcBlocklyState ?? DEFAULT_PLC_START_STOP_STATE,
       plcStCode: live.plcStCode ?? '',
+      titleBlock: live.titleBlock ?? DEFAULT_TITLE_BLOCK,
     });
   }
 }
@@ -415,6 +434,10 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   plcStCode:
     initialProject.plcStCode ??
     generatePlcStructuredText(initialProject.plcBlocklyState ?? DEFAULT_PLC_START_STOP_STATE),
+  titleBlock: {
+    ...DEFAULT_TITLE_BLOCK,
+    ...(initialProject.titleBlock ?? {}),
+  },
   activeMcuId: null,
   codeDrawerOpen: false,
   codeDrawerTab: 'blocks',
@@ -502,6 +525,17 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   setPlcStCode: (plcStCode) => {
     const state = get();
     set({ plcStCode });
+    persist(state.projectName, state.components, state.wires, state.blocklyState, state.junctions);
+  },
+
+  updateTitleBlock: (patch) => {
+    const state = get();
+    const titleBlock: DrawingTitleBlock = {
+      ...DEFAULT_TITLE_BLOCK,
+      ...state.titleBlock,
+      ...patch,
+    };
+    set({ titleBlock });
     persist(state.projectName, state.components, state.wires, state.blocklyState, state.junctions);
   },
 
@@ -1082,6 +1116,28 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
   },
 
+  updateWireLength: (id, lengthM) => {
+    const state = get();
+    state.commitHistory();
+    const cleanLen =
+      lengthM !== undefined && Number.isFinite(lengthM) && lengthM > 0
+        ? Math.min(2000, Math.round(lengthM * 10) / 10)
+        : undefined;
+    const wires = state.wires.map((w) => {
+      if (w.id !== id) return w;
+      if (cleanLen === undefined) {
+        const { lengthM: _removed, ...rest } = w;
+        return rest;
+      }
+      return { ...w, lengthM: cleanLen };
+    });
+    set({
+      wires,
+      simulationResult: computeInstantSim(state.isSimulating, state.components, wires, state.junctions),
+    });
+    persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
+  },
+
   updatePipeProps: (id, patch) => {
     const state = get();
     state.commitHistory();
@@ -1091,7 +1147,13 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       const nextWall = patch.pipeWallMm ?? w.pipeWallMm ?? 2.0;
       const nextMat: PipeMaterial = patch.pipeMaterial ?? w.pipeMaterial ?? 'pvc';
       const autoMaxP = computePipeRatedPressureBar(nextDia, nextWall, nextMat);
-      return {
+      const hasLengthPatch = 'lengthM' in patch;
+      const nextLength = hasLengthPatch
+        ? patch.lengthM !== undefined && Number.isFinite(patch.lengthM) && patch.lengthM >= 0
+          ? Math.min(2000, Math.round(patch.lengthM * 10) / 10)
+          : undefined
+        : w.lengthM;
+      const nextWire: Wire = {
         ...w,
         kind: 'pipe' as const,
         pipeDiameterMm: nextDia,
@@ -1100,6 +1162,12 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
         pipeMaxPressureBar: patch.pipeMaxPressureBar ?? autoMaxP,
         color: PIPE_MATERIAL_SPECS[nextMat]?.color ?? w.color,
       };
+      if (nextLength === undefined) {
+        delete nextWire.lengthM;
+      } else {
+        nextWire.lengthM = nextLength;
+      }
+      return nextWire;
     });
     set({
       wires,
@@ -1935,6 +2003,11 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       arduinoCodeByMcu: nextArduinoCode,
       plcBlocklyState: nextPlcBlockly,
       plcStCode: nextPlcSt,
+      titleBlock: {
+        ...DEFAULT_TITLE_BLOCK,
+        ...(project.titleBlock ?? {}),
+        drawingTitle: project.titleBlock?.drawingTitle ?? '',
+      },
       selection: null,
       pendingWireFrom: null,
       simulationResult: nextSim,
@@ -1976,7 +2049,19 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   },
 
   getProjectSnapshot: () => {
-    const { projectName, components, wires, junctions, canvasTexts, blocklyState, blocklyStates, arduinoCodeByMcu } = get();
+    const {
+      projectName,
+      components,
+      wires,
+      junctions,
+      canvasTexts,
+      blocklyState,
+      blocklyStates,
+      arduinoCodeByMcu,
+      plcBlocklyState,
+      plcStCode,
+      titleBlock,
+    } = get();
     return {
       project_name: projectName,
       version: '1.0',
@@ -1987,6 +2072,9 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       blocklyState,
       blocklyStates,
       arduinoCodeByMcu,
+      plcBlocklyState,
+      plcStCode,
+      titleBlock,
     };
   },
 }));

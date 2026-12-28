@@ -156,6 +156,22 @@ export function parseProjectJson(raw: string): CircuitProject | null {
           ? parsed.plcBlocklyState
           : null,
       plcStCode: typeof parsed.plcStCode === 'string' ? parsed.plcStCode : '',
+      ...(parsed.titleBlock && typeof parsed.titleBlock === 'object'
+        ? {
+            titleBlock: {
+              ...(typeof parsed.titleBlock.organization === 'string' ? { organization: parsed.titleBlock.organization } : {}),
+              ...(typeof parsed.titleBlock.drawingTitle === 'string' ? { drawingTitle: parsed.titleBlock.drawingTitle } : {}),
+              ...(typeof parsed.titleBlock.drawingCode === 'string' ? { drawingCode: parsed.titleBlock.drawingCode } : {}),
+              ...(typeof parsed.titleBlock.revision === 'string' ? { revision: parsed.titleBlock.revision } : {}),
+              ...(typeof parsed.titleBlock.author === 'string' ? { author: parsed.titleBlock.author } : {}),
+              ...(typeof parsed.titleBlock.designer === 'string' ? { designer: parsed.titleBlock.designer } : {}),
+              ...(typeof parsed.titleBlock.date === 'string' ? { date: parsed.titleBlock.date } : {}),
+              ...(typeof parsed.titleBlock.notes === 'string' ? { notes: parsed.titleBlock.notes } : {}),
+              ...(typeof parsed.titleBlock.showFrame === 'boolean' ? { showFrame: parsed.titleBlock.showFrame } : {}),
+              ...(typeof parsed.titleBlock.showOnCanvas === 'boolean' ? { showOnCanvas: parsed.titleBlock.showOnCanvas } : {}),
+            },
+          }
+        : {}),
     };
   } catch {
     return null;

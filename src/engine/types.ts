@@ -408,10 +408,28 @@ export interface Wire {
   waypoints?: WireWaypoint[];
   /** Wire conductor cross-section in mm² (default 1.5 mm² for backward compatibility) */
   gaugeMm2?: WireGauge;
+  /** Chiều dài dây dẫn hoặc đường ống (m); mặc định undefined/0 = không áp dụng suy hao chiều dài */
+  lengthM?: number;
   /** True when wire overheated past breaking threshold and opened the circuit */
   burned?: boolean;
   /** Vietnamese explanation of wire damage */
   burnReason?: string;
+}
+
+/** Thông tin khung tên bản vẽ kỹ thuật (Engineering Title Block) */
+export interface DrawingTitleBlock {
+  organization?: string;
+  drawingTitle?: string;
+  drawingCode?: string;
+  revision?: string;
+  author?: string;
+  designer?: string;
+  date?: string;
+  notes?: string;
+  /** Bật/tắt khung tên trên file xuất & in */
+  showFrame?: boolean;
+  /** Bật/tắt khung viền tham khảo trên vùng vẽ trực tiếp */
+  showOnCanvas?: boolean;
 }
 
 export interface CircuitProject {
@@ -432,6 +450,8 @@ export interface CircuitProject {
   plcBlocklyState?: Record<string, unknown> | null;
   /** Generated/edited IEC 61131-3 Structured Text code */
   plcStCode?: string;
+  /** Khung tên dự án & bản vẽ kỹ thuật */
+  titleBlock?: DrawingTitleBlock;
 }
 
 export type ComponentStatus =
@@ -629,6 +649,14 @@ export interface WireSimulationResult {
   pipeBurst?: boolean;
   /** For pipes: true when physical water flow runs from `to` endpoint back toward `from` */
   reverseFlow?: boolean;
+  /** Chiều dài hiệu dụng (m) đang áp dụng suy hao */
+  lengthM?: number;
+  /** Điện trở dây đồng (Ohm) tính theo chiều dài & tiết diện */
+  resistanceOhm?: number;
+  /** Độ sụt áp dọc dây (V) = I * R */
+  voltageDropV?: number;
+  /** Tổn hao nhiệt dọc dây (W) = I² * R */
+  powerLossW?: number;
 }
 
 export interface SimulationWarning {
@@ -647,6 +675,8 @@ export interface SimulationWarning {
     | 'motor_overheat'
     | 'burned'
     | 'pipe_overpressure'
+    | 'pipe_high_loss'
+    | 'wire_voltage_drop'
     | 'pump_dry_run';
   message: string;
 }

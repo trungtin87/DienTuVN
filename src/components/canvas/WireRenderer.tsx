@@ -500,7 +500,13 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
             const chevronAngle = simResult?.reverseFlow ? segAngleDeg + 180 : segAngleDeg;
             const showChevron = isSimulating && flowLph > 1 && !isPipeBurst && segLen >= 28;
             const showTelemetry =
-              isSimulating && !isPipeBurst && (isSelected || (pBar > 0.25 && segLen >= 88));
+              isSimulating && !isPipeBurst && (isSelected || (pBar > 0.25 && segLen >= 88) || ((wire.lengthM ?? 0) > 0 && segLen >= 60));
+            const pipeLen = wire.lengthM;
+            const telemetryLabel =
+              pipeLen !== undefined && pipeLen > 0
+                ? `${pipeLen}m · ${pBar.toFixed(1)}b · -${(simResult?.frictionLossBar ?? 0).toFixed(1)}b`
+                : `${pBar.toFixed(1)} bar · ${vMs.toFixed(1)} m/s`;
+            const pillW = Math.max(76, telemetryLabel.length * 4.7 + 12);
             return (
               <>
                 {showChevron && (
@@ -537,9 +543,9 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
                 )}
                 {showTelemetry && (
                   <g transform={`translate(${mx}, ${my - 16})`} className="pointer-events-none">
-                    <rect x={-37} y={-9} width={74} height={14} rx={4} fill="#0f172a" fillOpacity={isSelected ? 0.92 : 0.78} />
+                    <rect x={-pillW / 2} y={-9} width={pillW} height={14} rx={4} fill="#0f172a" fillOpacity={isSelected ? 0.92 : 0.78} />
                     <text x={0} y={1} textAnchor="middle" fill="#7dd3fc" fontSize={7.1} fontWeight={600} className="select-none font-mono">
-                      {pBar.toFixed(1)} bar · {vMs.toFixed(1)} m/s
+                      {telemetryLabel}
                     </text>
                   </g>
                 )}
@@ -623,6 +629,44 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
           }}
         />
       )}
+
+      {/* Nhãn suy hao chiều dài dây AC khi người dùng bật lengthM > 0 */}
+      {isSimulating && !isPipe && (wire.lengthM ?? 0) > 0 && simResult?.isAc && (() => {
+        const pts = polyPts.length >= 2 ? polyPts : [p1, p2];
+        const midSeg = Math.floor((pts.length - 1) / 2);
+        const midA = pts[midSeg];
+        const midB = pts[midSeg + 1] ?? midA;
+        const mx = (midA.x + midB.x) / 2;
+        const my = (midA.y + midB.y) / 2;
+        const dv = simResult.voltageDropV ?? 0;
+        const lbl = dv > 0.05 ? `${wire.lengthM}m · -${dv.toFixed(1)}V` : `${wire.lengthM}m`;
+        const w = Math.max(48, lbl.length * 4.8 + 10);
+        const isHighDrop = dv >= 10;
+        return (
+          <g transform={`translate(${mx}, ${my - 14})`} className="pointer-events-none">
+            <rect
+              x={-w / 2}
+              y={-8}
+              width={w}
+              height={13}
+              rx={3.5}
+              fill={isHighDrop ? '#7c2d12' : '#0f172a'}
+              fillOpacity={0.88}
+            />
+            <text
+              x={0}
+              y={1}
+              textAnchor="middle"
+              fill={isHighDrop ? '#fdba74' : '#fde68a'}
+              fontSize={7.0}
+              fontWeight={600}
+              className="select-none font-mono"
+            >
+              {lbl}
+            </text>
+          </g>
+        );
+      })()}
 
       {/* Manual wire bend handles & midpoint '+' inserters when selected */}
       {isSelected && (

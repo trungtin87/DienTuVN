@@ -3125,7 +3125,8 @@ export function solveCircuitSinglePass(
     dcCoilEnergized,
     timerActiveIds,
     triacGateStates,
-    floatSwitchStates
+    floatSwitchStates,
+    options.junctions ?? []
   );
   let totalAcCurrent = 0;
 
@@ -3406,6 +3407,12 @@ export function solveCircuitSinglePass(
             existing.active = true;
             existing.voltage = ac.pinRmsVoltages[kFrom] ?? existing.voltage;
           }
+          if (ac.wireResistances[w.id] !== undefined) {
+            existing.lengthM = w.lengthM;
+            existing.resistanceOhm = ac.wireResistances[w.id];
+            existing.voltageDropV = ac.wireVoltageDrops[w.id] ?? 0;
+            existing.powerLossW = ac.wirePowerLosses[w.id] ?? 0;
+          }
         }
       }
     }
@@ -3450,7 +3457,7 @@ export function solveCircuitSinglePass(
     res.thermalState = thermal.thermalState;
     res.burnReason = thermal.burnReason;
     if (res.temperatureC === undefined) {
-      res.temperatureC = computeComponentSteadyTemp(comp, res.power);
+      res.temperatureC = computeComponentSteadyTemp(comp, res.power, undefined, res.current);
     }
 
     if (thermal.thermalState === 'burned') {
@@ -3503,6 +3510,13 @@ export function solveCircuitSinglePass(
         wireId: w.id,
         code: 'wire_hot',
         message: `Dây ${ev.gaugeMm2} mm² đang nóng (${Math.abs(wr.current).toFixed(2)}A / ${ev.ampacity}A — ${pct}%).`,
+      });
+    }
+    if (!w.burned && wr.isAc && (wr.voltageDropV ?? 0) >= 10) {
+      warnings.push({
+        wireId: w.id,
+        code: 'wire_voltage_drop',
+        message: `Sụt áp cao (-${(wr.voltageDropV ?? 0).toFixed(1)}V) trên dây AC dài ${wr.lengthM ?? w.lengthM}m (${ev.gaugeMm2} mm²) — tăng tiết diện hoặc rút ngắn dây.`,
       });
     }
     wireResults[w.id] = wr;
@@ -3568,7 +3582,8 @@ export function solveCircuit(
       {},
       options.timerActiveIds ?? {},
       {},
-      preFloatEval.states
+      preFloatEval.states,
+      options.junctions ?? []
     );
     bridgeAcVoltages = { ...preAc.bridgeAcVoltages };
   }

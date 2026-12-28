@@ -1,5 +1,6 @@
 import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { CircuitCanvas } from './components/canvas/CircuitCanvas';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { OfflineIndicator } from './components/ui/PWAControls';
 
 const CodeDrawer = React.lazy(() =>
@@ -179,21 +180,25 @@ export default function App() {
       />
       <main className="relative flex flex-1 min-h-0 flex-col md:flex-row overflow-hidden">
         <div className="flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden">
-          <CircuitCanvas
-            cursorWorldRef={cursorWorldRef}
-            rightPanelOpen={rightPanelOpen}
-            onToggleRightPanel={toggleRightPanel}
-          />
+          <ErrorBoundary areaLabel="vùng vẽ sơ đồ mạch">
+            <CircuitCanvas
+              cursorWorldRef={cursorWorldRef}
+              rightPanelOpen={rightPanelOpen}
+              onToggleRightPanel={toggleRightPanel}
+            />
+          </ErrorBoundary>
           {codeDrawerOpen && (
-            <Suspense
-              fallback={
-                <div className="flex h-48 shrink-0 items-center justify-center border-t border-slate-200 bg-white text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-                  Đang tải trình soạn mã Blockly &amp; PLC...
-                </div>
-              }
-            >
-              <CodeDrawer />
-            </Suspense>
+            <ErrorBoundary areaLabel="trình soạn mã Blockly & PLC">
+              <Suspense
+                fallback={
+                  <div className="flex h-48 shrink-0 items-center justify-center border-t border-slate-200 bg-white text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+                    Đang tải trình soạn mã Blockly &amp; PLC...
+                  </div>
+                }
+              >
+                <CodeDrawer />
+              </Suspense>
+            </ErrorBoundary>
           )}
         </div>
         <RightPanel
