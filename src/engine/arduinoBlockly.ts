@@ -1,6 +1,6 @@
 import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
-import * as Vi from 'blockly/msg/vi';
+import { ensureBlocklyLocale } from './blocklyLocale';
 import { DEFAULT_BLINK_BLOCKLY_STATE, type BlocklyJsonBlock, type BlocklyWorkspaceJson } from './blocklyRuntime';
 
 export { DEFAULT_BLINK_BLOCKLY_STATE };
@@ -62,7 +62,7 @@ export function registerArduinoBlocks(): void {
   if (arduinoBlocksRegistered) return;
   arduinoBlocksRegistered = true;
 
-  Blockly.setLocale(Vi as unknown as { [key: string]: string });
+  ensureBlocklyLocale();
 
   Blockly.defineBlocksWithJsonArray([
     // ===== 1. CẤU TRÚC & ĐIỀU KHIỂN =====

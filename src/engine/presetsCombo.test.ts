@@ -34,11 +34,30 @@ test('Mạch mẫu tổng hợp PLC + Thủy lực + Cơ khí hoạt động đ�
   assert.match(st, /TON/);
   assert.match(ld, /R1:/);
 
-  // Không có cảnh báo quá áp ống hoặc cháy linh kiện
+  // Không có cảnh báo quá áp ống, cháy linh kiện hoặc bơm chạy khô
   const critical = res.warnings.filter(
-    (w) => w.code === 'pipe_overpressure' || w.code === 'wire_burned' || w.code === 'mech_overload'
+    (w) =>
+      w.code === 'pipe_overpressure' ||
+      w.code === 'wire_burned' ||
+      w.code === 'mech_overload' ||
+      w.code === 'pump_dry_run'
   );
   assert.equal(critical.length, 0, `Không được có lỗi nghiêm trọng: ${JSON.stringify(critical)}`);
+
+  // Kiểm tra bể nước ngầm (tankElevationM < 0) có áp tĩnh đầu ra = 0 bar
+  assert.equal(res.components.tk_sump.pressureBar, 0, 'Bể nước ngầm không tự sinh áp trọng lực đầu ra');
+  assert.ok((res.wires.wp_suction?.flowRateLph ?? 0) > 100, 'Ống hút nối bể ngầm vào cổng IN phải có lưu lượng');
+
+  // Khi bể nước ngầm cạn (0%), bơm M1 phải ngừng tạo áp và cảnh báo chạy khô
+  const emptySumpComps = preset.project.components.map((c) =>
+    c.id === 'tk_sump' ? { ...c, properties: { ...c.properties, waterLevelPct: 0 } } : c
+  );
+  const dryRes = solveCircuit(emptySumpComps, preset.project.wires);
+  assert.equal(dryRes.components.m1p_pump.pressureBar, 0, 'Bơm không được tạo áp khi bể ngầm cạn');
+  assert.ok(
+    dryRes.warnings.some((w) => w.code === 'pump_dry_run' && w.componentId === 'm1p_pump'),
+    'Phải cảnh báo pump_dry_run khi bể nước ngầm cạn'
+  );
 });
 
 test('Mạch mẫu MCU Máy tính bỏ túi tính đúng +, -, x, / và báo lỗi chia cho 0 trên LCD', () => {

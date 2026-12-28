@@ -1,4 +1,5 @@
 import * as Blockly from 'blockly/core';
+import { ensureBlocklyLocale } from './blocklyLocale';
 
 let plcBlocksRegistered = false;
 
@@ -28,6 +29,7 @@ const PLC_OUT_OPTIONS: [string, string][] = [
 ];
 
 export function registerPlcBlocks(): void {
+  ensureBlocklyLocale();
   if (plcBlocksRegistered) return;
   plcBlocksRegistered = true;
 

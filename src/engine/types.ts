@@ -103,7 +103,10 @@ export type ComponentType =
   | 'solenoid_valve'
   | 'sprinkler_valve'
   // Mechanical Transmission (1 polymorphic rotary component parameterized by mechKind)
-  | 'mech_rotor';
+  | 'mech_rotor'
+  // Grounding & Industrial PLC
+  | 'ground_pe'
+  | 'plc_unit';
 
 export type LedColor = 'red' | 'green' | 'blue' | 'yellow';
 
@@ -274,6 +277,12 @@ export interface CircuitComponentProperties {
   mechTeeth?: number;
   /** Mechanical load torque in Nm applied on this rotor (0..50) */
   mechLoadNm?: number;
+  /** Earth grounding resistance in Ohms for ground_pe (0.5..100) */
+  groundResistanceOhm?: number;
+  /** Grounding terminal type: protective earth PE, signal GND, or PEN */
+  groundType?: 'pe' | 'gnd' | 'neutral';
+  /** PLC RUN/STOP mode for plc_unit */
+  plcRunning?: boolean;
   /** True when component is permanently damaged / open-circuit until replaced */
   burned?: boolean;
   /** Vietnamese explanation of why the component burned out */
@@ -567,6 +576,10 @@ export interface ComponentSimulationResult {
   kineticEnergyJ?: number;
   /** For Mechanical fan: relative airflow in m³/h */
   airflowM3h?: number;
+  /** For Grounding PE terminal: bonded earth status */
+  peGrounded?: boolean;
+  /** For PLC controller: live digital output states (%QX0.0..%QX0.3) */
+  plcOutputs?: Record<string, boolean>;
   /** Rated safe power limit in Watts */
   ratedPowerLimit?: number;
   /** Actual dissipated power / ratedPowerLimit */
@@ -650,7 +663,8 @@ export interface SimulationWarning {
     | 'motor_overheat'
     | 'burned'
     | 'pipe_overpressure'
-    | 'mech_overload';
+    | 'mech_overload'
+    | 'pump_dry_run';
   message: string;
 }
 

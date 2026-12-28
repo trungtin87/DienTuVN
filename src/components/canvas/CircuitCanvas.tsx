@@ -1608,7 +1608,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     const isFluid = isFluidPin(comp.type, pin.id);
                     const isMech = isMechPin(comp.type, pin.id);
                     const hideInactivePumpPin =
-                      pin.id === 'p_out' &&
+                      (pin.id === 'p_out' || pin.id === 'p_in') &&
                       (comp.properties.motorHead ?? 'none') === 'none' &&
                       !isWireConnected &&
                       !isHovered &&

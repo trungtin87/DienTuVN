@@ -90,6 +90,8 @@ const PCB_PREFIX_MAP: Partial<Record<ComponentType, string>> = {
   breadboard: 'BB',
   breadboard_large: 'BB',
   wire_junction: 'J',
+  ground_pe: 'PE',
+  plc_unit: 'PLC',
 };
 
 export function getDesignatorPrefix(type: ComponentType): string {
@@ -153,6 +155,10 @@ export function getDefaultDesignatorOffset(type: ComponentType): { x: number; y:
       return { x: -42, y: -48 };
     case 'mech_rotor':
       return { x: -44, y: -56 };
+    case 'ground_pe':
+      return { x: -24, y: -48 };
+    case 'plc_unit':
+      return { x: -72, y: -82 };
     case 'speaker':
       return { x: -44, y: -52 };
     case 'lcd_16x2':

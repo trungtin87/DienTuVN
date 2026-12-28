@@ -496,6 +496,29 @@ const MiniPartIcon: React.FC<{ type: ComponentType }> = ({ type }) => {
           <circle cx="20" cy="20" r="4" fill="#0f172a" stroke="#fbbf24" strokeWidth="1.5" />
         </svg>
       );
+    case 'ground_pe':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <line x1="20" y1="6" x2="20" y2="20" stroke="#16a34a" strokeWidth="3" strokeLinecap="round" />
+          <line x1="20" y1="8" x2="20" y2="18" stroke="#facc15" strokeWidth="1.4" strokeDasharray="3 3" />
+          <line x1="9" y1="21" x2="31" y2="21" stroke="#16a34a" strokeWidth="3" strokeLinecap="round" />
+          <line x1="13" y1="27" x2="27" y2="27" stroke="#16a34a" strokeWidth="2.6" strokeLinecap="round" />
+          <line x1="17" y1="33" x2="23" y2="33" stroke="#16a34a" strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'plc_unit':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="8" y="6" width="24" height="28" rx="3" fill="#1e293b" stroke="#475569" strokeWidth="1.8" />
+          <rect x="11" y="9" width="18" height="6" rx="1.5" fill="#312e81" />
+          <circle cx="13" cy="19" r="1.8" fill="#22c55e" />
+          <circle cx="13" cy="24" r="1.8" fill="#38bdf8" />
+          <circle cx="13" cy="29" r="1.8" fill="#64748b" />
+          <circle cx="27" cy="19" r="1.8" fill="#f59e0b" />
+          <circle cx="27" cy="24" r="1.8" fill="#64748b" />
+          <circle cx="27" cy="29" r="1.8" fill="#f59e0b" />
+        </svg>
+      );
     default:
       return <ExtraMiniPartIcon type={type} />;
   }
@@ -565,6 +588,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     setActiveWireColor,
     toggleShowPinLabels,
     setCodeDrawerOpen,
+    openPlcDrawer,
     loadProject,
     showToast,
   } = useCircuitStore();
@@ -3468,13 +3492,45 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     Độ cao đặt bồn (m)
                   </label>
                   <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                    {elevM} m
+                    {elevM < 0 ? `${elevM} m (bể ngầm)` : `${elevM} m`}
                   </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateComponentProperties(selectedComp.id, {
+                        tankElevationM: elevM >= 0 ? elevM : 4,
+                      })
+                    }
+                    className={`rounded-md border py-1 text-[10.5px] font-semibold cursor-pointer ${
+                      elevM >= 0
+                        ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    Bể trên cao
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateComponentProperties(selectedComp.id, {
+                        tankElevationM: elevM < 0 ? elevM : -1.5,
+                      })
+                    }
+                    className={`rounded-md border py-1 text-[10.5px] font-semibold cursor-pointer ${
+                      elevM < 0
+                        ? 'border-amber-700 bg-amber-50 text-amber-900 dark:border-amber-500 dark:bg-amber-950/60 dark:text-amber-200'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    Bể nước ngầm
+                  </button>
                 </div>
                 <input
                   id="insp-tank-elev"
                   type="range"
-                  min={0}
+                  min={-3}
                   max={20}
                   step={0.5}
                   value={elevM}
@@ -3823,6 +3879,161 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   </>
                 )}
               </div>
+            </div>
+          );
+        })()}
+
+        {selectedComp.type === 'ground_pe' && (() => {
+          const gType = props.groundType ?? 'pe';
+          const rOhm = props.groundResistanceOhm ?? 4;
+          const safe = rOhm <= 4;
+          return (
+            <div className="space-y-3">
+              <div>
+                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Kiểu nối đất
+                </p>
+                <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                  {([
+                    { id: 'pe', label: 'PE Bảo vệ' },
+                    { id: 'gnd', label: 'GND Tín hiệu' },
+                    { id: 'neutral', label: 'PEN Trung tính' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        updateComponentProperties(selectedComp.id, {
+                          groundType: opt.id,
+                          label: `${opt.id.toUpperCase()} ${rOhm}Ω`,
+                        })
+                      }
+                      className={`rounded-md border py-1.5 text-[10.5px] font-semibold cursor-pointer ${
+                        gType === opt.id
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="insp-pe-res" className="font-medium text-slate-700 dark:text-slate-300">
+                    Điện trở nối đất (Rđ)
+                  </label>
+                  <span
+                    className={`font-mono font-semibold tabular-nums ${
+                      safe ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    {rOhm.toFixed(1)} Ω
+                  </span>
+                </div>
+                <input
+                  id="insp-pe-res"
+                  type="range"
+                  min={0.5}
+                  max={100}
+                  step={0.5}
+                  value={rOhm}
+                  onChange={(e) => {
+                    const nextR = Number(e.target.value);
+                    updateComponentProperties(
+                      selectedComp.id,
+                      {
+                        groundResistanceOhm: nextR,
+                        label: `${gType.toUpperCase()} ${nextR}Ω`,
+                      },
+                      false
+                    );
+                  }}
+                  className="w-full accent-emerald-600"
+                />
+              </div>
+
+              <div
+                className={`rounded-lg border p-2.5 text-[11px] leading-snug ${
+                  safe
+                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300'
+                    : 'border-amber-200 bg-amber-50/70 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300'
+                }`}
+              >
+                {safe
+                  ? 'Đạt chuẩn an toàn nối đất (≤ 4Ω). Vỏ động cơ bơm và tủ điện được bảo vệ tiếp địa an toàn.'
+                  : 'Cảnh báo: Điện trở nối đất > 4Ω — cần đóng thêm cọc tiếp địa để đảm bảo an toàn chống giật.'}
+              </div>
+            </div>
+          );
+        })()}
+
+        {selectedComp.type === 'plc_unit' && (() => {
+          const running = props.plcRunning !== false;
+          return (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between rounded-lg border border-indigo-200 bg-indigo-50/70 p-2.5 dark:border-indigo-900/60 dark:bg-indigo-950/30">
+                <div>
+                  <p className="text-xs font-semibold text-indigo-900 dark:text-indigo-200">
+                    Trạng thái PLC
+                  </p>
+                  <p className="text-[10.5px] text-indigo-700/80 dark:text-indigo-300/80">
+                    {running ? 'RUN — đang quét chu kỳ I/O' : 'STOP — đã tạm dừng ngõ ra'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { plcRunning: !running })}
+                  className={`rounded-md px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer ${
+                    running
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-amber-600 hover:bg-amber-700'
+                  }`}
+                >
+                  {running ? 'RUN' : 'STOP'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 font-mono text-[10.5px] tabular-nums">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/60">
+                  <p className="mb-1 text-[10px] font-bold text-sky-700 dark:text-sky-400">Ngõ vào DI</p>
+                  {[0, 1, 2, 3].map((i) => {
+                    const hi = isSimulating && (simComp?.pinVoltages[`ix${i}`] ?? 0) >= 10;
+                    return (
+                      <div key={i} className="flex items-center justify-between py-0.5">
+                        <span className="text-slate-600 dark:text-slate-300">%IX0.{i}</span>
+                        <span className={hi ? 'font-bold text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}>
+                          {hi ? '1' : '0'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/60">
+                  <p className="mb-1 text-[10px] font-bold text-amber-700 dark:text-amber-400">Ngõ ra DO</p>
+                  {[0, 1, 2, 3].map((i) => {
+                    const hi = isSimulating && Boolean(simComp?.plcOutputs?.[`%QX0.${i}`]);
+                    return (
+                      <div key={i} className="flex items-center justify-between py-0.5">
+                        <span className="text-slate-600 dark:text-slate-300">%QX0.{i}</span>
+                        <span className={hi ? 'font-bold text-amber-600 dark:text-amber-400' : 'text-slate-400'}>
+                          {hi ? '1' : '0'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openPlcDrawer()}
+                className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+              >
+                Mở lập trình PLC (ST / Ladder)
+              </button>
             </div>
           );
         })()}

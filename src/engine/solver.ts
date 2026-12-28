@@ -2918,6 +2918,53 @@ export function solveCircuitSinglePass(
         status: sounding ? 'on' : 'off',
         buzzerFreq: sounding ? Math.min(4000, Math.max(200, comp.properties.frequencyHz ?? 1200)) : undefined,
       };
+    } else if (comp.type === 'ground_pe') {
+      const kPe = getPinKey(comp.id, 'pe');
+      const vPe = pinVoltages[kPe] ?? 0;
+      resPins.pe = vPe;
+      const rOhm = Math.max(0.1, comp.properties.groundResistanceOhm ?? 4);
+      componentResults[comp.id] = {
+        id: comp.id,
+        pinVoltages: resPins,
+        current: 0,
+        voltageDrop: 0,
+        power: 0,
+        brightness: 0,
+        status: rOhm <= 4 ? 'ok' : 'open',
+        peGrounded: true,
+      };
+    } else if (comp.type === 'plc_unit') {
+      const k24 = getPinKey(comp.id, 'v24');
+      const kGnd = getPinKey(comp.id, 'gnd');
+      const v24 = pinVoltages[k24] ?? 0;
+      const vGnd = pinVoltages[kGnd] ?? 0;
+      resPins.v24 = v24;
+      resPins.gnd = vGnd;
+      const powered = Math.abs(v24 - vGnd) >= 12;
+      const running = comp.properties.plcRunning !== false;
+      const ixVals: boolean[] = [];
+      for (let i = 0; i < 4; i++) {
+        const ki = getPinKey(comp.id, `ix${i}`);
+        const vi = pinVoltages[ki] ?? 0;
+        resPins[`ix${i}`] = vi;
+        ixVals.push(vi >= 10);
+      }
+      const plcOutputs: Record<string, boolean> = {};
+      for (let i = 0; i < 4; i++) {
+        const outHi = running && (ixVals[i] || (powered && i === 0));
+        plcOutputs[`%QX0.${i}`] = outHi;
+        resPins[`qx${i}`] = outHi ? 24 : 0;
+      }
+      componentResults[comp.id] = {
+        id: comp.id,
+        pinVoltages: resPins,
+        current: powered ? 0.08 : 0,
+        voltageDrop: Math.abs(v24 - vGnd),
+        power: powered ? Math.abs(v24 - vGnd) * 0.08 : 0,
+        brightness: running ? (powered ? 1 : 0.4) : 0,
+        status: running ? (powered ? 'on' : 'ok') : 'off',
+        plcOutputs,
+      };
     } else if (comp.type === 'speaker') {
       const kPos = getPinKey(comp.id, 'pos');
       const kNeg = getPinKey(comp.id, 'neg');

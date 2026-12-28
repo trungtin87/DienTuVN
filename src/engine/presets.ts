@@ -1317,12 +1317,12 @@ export const CIRCUIT_PRESETS: PresetDefinition[] = [
             label: 'Péc tưới x4',
           },
         },
-        // Cơ khí: puly -> bánh răng -> cánh quạt làm mát
+        // Cơ khí: puly -> bánh răng -> cánh quạt làm mát (hạ xuống hàng dưới cho thoáng)
         {
           id: 'mr_pulley',
           type: 'mech_rotor',
           x: 240,
-          y: 520,
+          y: 660,
           rotation: 0,
           properties: {
             mechKind: 'pulley',
@@ -1335,7 +1335,7 @@ export const CIRCUIT_PRESETS: PresetDefinition[] = [
           id: 'mr_gear',
           type: 'mech_rotor',
           x: 480,
-          y: 520,
+          y: 660,
           rotation: 0,
           properties: {
             mechKind: 'gear',
@@ -1349,13 +1349,51 @@ export const CIRCUIT_PRESETS: PresetDefinition[] = [
           id: 'mr_fan',
           type: 'mech_rotor',
           x: 720,
-          y: 520,
+          y: 660,
           rotation: 0,
           properties: {
             mechKind: 'fan',
             mechDiameterMm: 160,
             mechLoadNm: 0.4,
             label: 'Quạt gió',
+          },
+        },
+        // Bể nước ngầm cấp vào cổng hút IN của máy bơm M1
+        {
+          id: 'tk_sump',
+          type: 'water_tank',
+          x: 500,
+          y: 470,
+          rotation: 0,
+          properties: {
+            tankVolumeLiters: 2000,
+            tankElevationM: -1.5,
+            waterLevelPct: 85,
+            label: 'Bể ngầm 2000L',
+          },
+        },
+        // An toàn tiếp địa & bộ điều khiển PLC trung tâm
+        {
+          id: 'pe_1',
+          type: 'ground_pe',
+          x: 120,
+          y: 360,
+          rotation: 0,
+          properties: {
+            groundType: 'pe',
+            groundResistanceOhm: 4,
+            label: 'PE ≤4Ω',
+          },
+        },
+        {
+          id: 'plc_1',
+          type: 'plc_unit',
+          x: 1020,
+          y: 480,
+          rotation: 0,
+          properties: {
+            plcRunning: true,
+            label: 'PLC TuoiTuDong',
           },
         },
       ],
@@ -1370,6 +1408,20 @@ export const CIRCUIT_PRESETS: PresetDefinition[] = [
         { id: 'wc2', from: { componentId: 'sw_vlv', pin: 'p2' }, to: { componentId: 'sv_1', pin: 'a1' }, color: '#f97316' },
         { id: 'wc3', from: { componentId: 'psu_24', pin: 'neg' }, to: { componentId: 'sv_1', pin: 'a2' }, color: '#334155' },
         // Đường ống nước (cách ly hoàn toàn với điện)
+        {
+          id: 'wp_suction',
+          kind: 'pipe',
+          pipeMaterial: 'hdpe',
+          pipeDiameterMm: 32,
+          pipeWallMm: 3.0,
+          from: { componentId: 'tk_sump', pin: 'out' },
+          to: { componentId: 'm1p_pump', pin: 'p_in' },
+          waypoints: [
+            { x: 564, y: 556 },
+            { x: 388, y: 556 },
+          ],
+          color: '#0369a1',
+        },
         {
           id: 'wp1',
           kind: 'pipe',

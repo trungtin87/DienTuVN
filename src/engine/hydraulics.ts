@@ -69,10 +69,12 @@ export function computeTankStaticPressureBar(
   tankHeightCm: number,
   levelPct: number
 ): number {
-  const clampedElev = Math.max(0, Number.isFinite(elevationM) ? elevationM : 0);
+  const elev = Number.isFinite(elevationM) ? elevationM : 0;
+  // Bể nước ngầm nằm dưới mặt đất nên không tự sinh áp suất trọng lực đầu ra
+  if (elev < 0) return 0;
   const clampedPct = Math.max(0, Math.min(100, Number.isFinite(levelPct) ? levelPct : 0));
   const waterDepthM = (Math.max(10, tankHeightCm) / 100) * (clampedPct / 100);
-  const totalHeadM = clampedElev + waterDepthM;
+  const totalHeadM = elev + waterDepthM;
   // P = rho * g * h / 1e5 = 0.0980665 * h (bar)
   return Math.round(totalHeadM * 0.0981 * 100) / 100;
 }
@@ -155,7 +157,7 @@ export function isFluidPin(compType: CircuitComponent['type'], pinId: string): b
     compType === 'motor_1p' ||
     compType === 'motor_3p'
   ) {
-    return pinId === 'p_out';
+    return pinId === 'p_in' || pinId === 'p_out';
   }
   return false;
 }
@@ -295,6 +297,50 @@ export function solveHydraulics(
     }
   }
 
+  // Kiểm tra cổng hút IN (p_in) của bơm: nếu có nối ống thì phải thông tới bể có nước (> 0.5%)
+  const pumpSuctionTank = new Map<string, string>();
+  const dryRunPumps = new Set<string>();
+  for (const mId of [...motorPumpPressure.keys()]) {
+    const inKey = `${mId}:p_in`;
+    const inNeighbors = adj.get(inKey);
+    if (!inNeighbors || inNeighbors.length === 0) continue; // Không nối p_in -> giữ tương thích cũ
+    const visited = new Set<string>([inKey]);
+    const bfs = [inKey];
+    let foundTankId: string | null = null;
+    let bi = 0;
+    while (bi < bfs.length && bi < 200) {
+      const k = bfs[bi++];
+      for (const edge of adj.get(k) ?? []) {
+        const nk = edge.toKey;
+        if (visited.has(nk)) continue;
+        visited.add(nk);
+        const [cid] = nk.split(':');
+        const c = compsById.get(cid);
+        if (c?.type === 'water_tank') {
+          if ((nextTankLevels[cid] ?? c.properties.waterLevelPct ?? 0) > 0.5) {
+            foundTankId = cid;
+            break;
+          }
+          continue;
+        }
+        bfs.push(nk);
+      }
+      if (foundTankId) break;
+    }
+    if (foundTankId) {
+      pumpSuctionTank.set(mId, foundTankId);
+    } else {
+      dryRunPumps.add(mId);
+      motorPumpPressure.delete(mId);
+      motorPumpFlow.delete(mId);
+      const mRes = compResults[mId];
+      if (mRes) {
+        mRes.pressureBar = 0;
+        mRes.flowRateLph = 0;
+      }
+    }
+  }
+
   // 3. Lan truyền áp suất từ các nguồn áp (bơm đang chạy & bồn chứa trên cao)
   const pressureAtNode = new Map<string, number>();
   const sourceAtNode = new Map<string, { type: 'pump' | 'tank'; id: string }>();
@@ -339,6 +385,30 @@ export function solveHydraulics(
   const tankOutflowLph = new Map<string, number>();
   const tankInflowLph = new Map<string, number>();
   const activeFlowByPipe = new Map<string, number>();
+
+  // Bơm có nối cổng hút IN sẽ rút nước từ bể nguồn (bể nước ngầm)
+  for (const [mId, srcTankId] of pumpSuctionTank.entries()) {
+    const pFlow = motorPumpFlow.get(mId) ?? 0;
+    if (pFlow > 0) {
+      tankOutflowLph.set(srcTankId, (tankOutflowLph.get(srcTankId) ?? 0) + pFlow);
+      for (const p of pipes) {
+        if (
+          (p.from.componentId === mId && p.from.pin === 'p_in') ||
+          (p.to.componentId === mId && p.to.pin === 'p_in')
+        ) {
+          activeFlowByPipe.set(p.id, (activeFlowByPipe.get(p.id) ?? 0) + pFlow);
+        }
+      }
+    }
+  }
+  for (const mId of dryRunPumps) {
+    const comp = compsById.get(mId);
+    warnings.push({
+      componentId: mId,
+      code: 'pump_dry_run',
+      message: `Bơm "${comp?.properties.label ?? mId}" chạy khô — bể hút đầu vào (IN) đang cạn hoặc chưa nối bồn nước!`,
+    });
+  }
 
   for (const comp of components) {
     const res = compResults[comp.id];

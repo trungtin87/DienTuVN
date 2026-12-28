@@ -61,6 +61,8 @@ export const CodeDrawer: React.FC = () => {
   const {
     codeDrawerOpen,
     setCodeDrawerOpen,
+    codeDrawerTab: activeTab,
+    setCodeDrawerTab: setActiveTab,
     blocklyState,
     blocklyStates,
     activeMcuId,
@@ -80,7 +82,6 @@ export const CodeDrawer: React.FC = () => {
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
   const loadingRef = useRef(false);
   const [maximized, setMaximized] = useState(false);
-  const [activeTab, setActiveTab] = useState<'blocks' | 'code' | 'plc'>('blocks');
   const [autoSyncCode, setAutoSyncCode] = useState(true);
   const [generatedFallbackCode, setGeneratedFallbackCode] = useState<string>(() =>
     generateArduinoCppFromBlockly(DEFAULT_BLINK_BLOCKLY_STATE)

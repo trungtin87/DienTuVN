@@ -1348,6 +1348,7 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             <g transform={`translate(${is3p ? 50 : 46}, 0)`}>
               <rect x={-10} y={-14} width={22} height={28} rx={5} fill={properties.motorHead === 'pump' ? '#0284c7' : '#f59e0b'} stroke="#f8fafc" strokeWidth={1.4} />
               <line x1={12} y1={0} x2={is3p ? 22 : 18} y2={0} stroke={properties.motorHead === 'pump' ? '#0284c7' : '#f59e0b'} strokeWidth={4} />
+              <line x1={2} y1={14} x2={2} y2={is3p ? 44 : 40} stroke={properties.motorHead === 'pump' ? '#0284c7' : '#f59e0b'} strokeWidth={4} />
               <text x={1} y={3.5} textAnchor="middle" fill="#ffffff" fontSize={7.5} fontWeight={700} className="select-none font-mono">
                 {properties.motorHead === 'pump' ? 'BƠM' : 'NÉN'}
               </text>
@@ -1485,6 +1486,7 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             <g transform="translate(40, 0)">
               <rect x={-9} y={-12} width={20} height={24} rx={5} fill={properties.motorHead === 'pump' ? '#0284c7' : '#f59e0b'} stroke="#f8fafc" strokeWidth={1.3} />
               <line x1={11} y1={0} x2={16} y2={0} stroke={properties.motorHead === 'pump' ? '#0284c7' : '#f59e0b'} strokeWidth={3.5} />
+              <line x1={2} y1={12} x2={2} y2={36} stroke={properties.motorHead === 'pump' ? '#0284c7' : '#f59e0b'} strokeWidth={3.5} />
               <text x={1} y={3} textAnchor="middle" fill="#ffffff" fontSize={7} fontWeight={700} className="select-none font-mono">
                 {properties.motorHead === 'pump' ? 'BƠM' : 'NÉN'}
               </text>
@@ -1627,17 +1629,37 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
     case 'water_tank': {
       const volL = properties.tankVolumeLiters ?? 1000;
       const elevM = properties.tankElevationM ?? 4;
+      const isUnderground = elevM < 0;
       const pct = Math.max(0, Math.min(100, isSimulating ? (simResult?.waterLevelPct ?? properties.waterLevelPct ?? 70) : (properties.waterLevelPct ?? 70)));
       const innerH = 82;
       const fillH = Math.round((pct / 100) * innerH);
       const fillY = 44 - fillH;
       return (
         <g>
+          {/* Vạch mặt đất khi đặt bể nước ngầm */}
+          {isUnderground && (
+            <g>
+              <line x1={-56} y1={-44} x2={56} y2={-44} stroke="#92400e" strokeWidth={3.5} strokeLinecap="round" strokeDasharray="8 4" />
+              <rect x={-26} y={-58} width={52} height={13} rx={3} fill="#78350f" />
+              <text x={0} y={-49} textAnchor="middle" fill="#fef3c7" fontSize={7.2} fontWeight={700} className="select-none font-mono">
+                BỂ NGẦM
+              </text>
+            </g>
+          )}
           {/* Pipe stubs */}
           <line x1={-64} y1={-32} x2={-44} y2={-32} stroke="#0284c7" strokeWidth={6} strokeLinecap="round" />
           <line x1={44} y1={36} x2={64} y2={36} stroke="#0284c7" strokeWidth={6} strokeLinecap="round" />
           {/* Tank body */}
-          <rect x={-44} y={-44} width={88} height={92} rx={10} fill="#e2e8f0" stroke="#475569" strokeWidth={2.5} />
+          <rect
+            x={-44}
+            y={-44}
+            width={88}
+            height={92}
+            rx={10}
+            fill={isUnderground ? '#cbd5e1' : '#e2e8f0'}
+            stroke={isUnderground ? '#78350f' : '#475569'}
+            strokeWidth={2.5}
+          />
           <clipPath id={`tank-clip-${component.id}`}>
             <rect x={-41} y={-40} width={82} height={84} rx={8} />
           </clipPath>
@@ -1645,9 +1667,9 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             <rect x={-41} y={fillY} width={82} height={fillH + 2} fill="#0284c7" fillOpacity={0.78} />
             <rect x={-41} y={fillY} width={82} height={4} fill="#38bdf8" fillOpacity={0.95} />
           </g>
-          <line x1={-34} y1={-44} x2={34} y2={-44} stroke="#94a3b8" strokeWidth={4} strokeLinecap="round" />
+          <line x1={-34} y1={-44} x2={34} y2={-44} stroke={isUnderground ? '#92400e' : '#94a3b8'} strokeWidth={4} strokeLinecap="round" />
           {/* Level readout */}
-          <rect x={-26} y={-14} width={52} height={24} rx={5} fill="#0f172a" fillOpacity={0.8} />
+          <rect x={-26} y={-14} width={52} height={24} rx={5} fill="#0f172a" fillOpacity={0.82} />
           <text x={0} y={-3} textAnchor="middle" fill="#7dd3fc" fontSize={9} fontWeight={700} className="select-none font-mono">
             {Math.round(pct)}%
           </text>
@@ -1858,6 +1880,105 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
           <rect x={-26} y={visualR + 6} width={52} height={15} rx={4} fill="#0f172a" fillOpacity={0.88} />
           <text x={0} y={visualR + 16.5} textAnchor="middle" fill="#fbbf24" fontSize={8.2} fontWeight={700} className="select-none font-mono">
             {kind === 'gear' ? `Z${teeth}` : `Ø${diaMm}`}
+          </text>
+        </g>
+      );
+    }
+
+    case 'ground_pe': {
+      const rOhm = properties.groundResistanceOhm ?? 4;
+      const gType = properties.groundType ?? 'pe';
+      const strokeColor = gType === 'pe' ? '#16a34a' : gType === 'neutral' ? '#0284c7' : '#475569';
+      const badgeColor = gType === 'pe' ? '#eab308' : strokeColor;
+      return (
+        <g>
+          {/* Thanh dây nối đất màu vàng-xanh chuẩn PE */}
+          <line x1={0} y1={-40} x2={0} y2={-4} stroke={strokeColor} strokeWidth={4} strokeLinecap="round" />
+          {gType === 'pe' && (
+            <line x1={0} y1={-36} x2={0} y2={-6} stroke="#facc15" strokeWidth={2} strokeDasharray="6 6" strokeLinecap="round" />
+          )}
+          <circle cx={0} cy={-4} r={5} fill="#0f172a" stroke={badgeColor} strokeWidth={1.8} />
+          {/* 3 vạch tiếp địa giảm dần */}
+          <line x1={-24} y1={2} x2={24} y2={2} stroke={strokeColor} strokeWidth={3.6} strokeLinecap="round" />
+          <line x1={-16} y1={11} x2={16} y2={11} stroke={strokeColor} strokeWidth={3.2} strokeLinecap="round" />
+          <line x1={-8} y1={20} x2={8} y2={20} stroke={strokeColor} strokeWidth={2.8} strokeLinecap="round" />
+          <rect x={-26} y={26} width={52} height={15} rx={4} fill="#0f172a" fillOpacity={0.88} />
+          <text x={0} y={36.5} textAnchor="middle" fill={gType === 'pe' ? '#86efac' : '#cbd5e1'} fontSize={8} fontWeight={700} className="select-none font-mono">
+            {gType.toUpperCase()} {rOhm}Ω
+          </text>
+        </g>
+      );
+    }
+
+    case 'plc_unit': {
+      const running = isSimulating && properties.plcRunning !== false;
+      const inPins = ['ix0', 'ix1', 'ix2', 'ix3'];
+      const outPins = ['qx0', 'qx1', 'qx2', 'qx3'];
+      return (
+        <g>
+          {/* Chân nguồn & I/O bên trái */}
+          {[-60, -40, -10, 10, 30, 50].map((py, idx) => (
+            <line
+              key={`plcl-${idx}`}
+              x1={-80}
+              y1={py}
+              x2={-72}
+              y2={py}
+              stroke={idx === 0 ? '#ef4444' : idx === 1 ? '#334155' : '#0284c7'}
+              strokeWidth={2.6}
+            />
+          ))}
+          {/* Chân ngõ ra %QX bên phải */}
+          {[-30, -10, 10, 30].map((py, idx) => (
+            <line key={`plcr-${idx}`} x1={72} y1={py} x2={80} y2={py} stroke="#d97706" strokeWidth={2.6} />
+          ))}
+          {/* Vỏ PLC công nghiệp */}
+          <rect x={-72} y={-76} width={144} height={152} rx={8} fill="#1e293b" stroke="#475569" strokeWidth={2.2} />
+          <rect x={-64} y={-68} width={128} height={24} rx={4} fill="#312e81" />
+          <text x={0} y={-52} textAnchor="middle" fill="#e0e7ff" fontSize={10.5} fontWeight={800} className="select-none font-mono">
+            PLC COMPACT
+          </text>
+          {/* Đèn trạng thái PWR / RUN */}
+          <circle cx={-48} cy={-32} r={3.5} fill={running ? '#22c55e' : '#64748b'} />
+          <text x={-40} y={-29} fill="#cbd5e1" fontSize={7.5} fontWeight={700} className="select-none font-mono">
+            PWR
+          </text>
+          <circle cx={-8} cy={-32} r={3.5} fill={running ? '#38bdf8' : '#f59e0b'} />
+          <text x={0} y={-29} fill="#cbd5e1" fontSize={7.5} fontWeight={700} className="select-none font-mono">
+            {running ? 'RUN' : 'STOP'}
+          </text>
+          {/* Nhãn %IX0.0..0.3 */}
+          {inPins.map((pinId, idx) => {
+            const v = simResult?.pinVoltages[pinId] ?? 0;
+            const hi = isSimulating && v >= 10;
+            const py = -10 + idx * 20;
+            return (
+              <g key={pinId}>
+                <circle cx={-58} cy={py} r={3} fill={hi ? '#22c55e' : '#334155'} stroke="#64748b" strokeWidth={0.8} />
+                <text x={-50} y={py + 3} fill="#93c5fd" fontSize={8} fontWeight={700} className="select-none font-mono">
+                  I0.{idx}
+                </text>
+              </g>
+            );
+          })}
+          {/* Nhãn %QX0.0..0.3 */}
+          {outPins.map((pinId, idx) => {
+            const qKey = `%QX0.${idx}`;
+            const hi = isSimulating && Boolean(simResult?.plcOutputs?.[qKey]);
+            const py = -30 + idx * 20;
+            return (
+              <g key={pinId}>
+                <text x={48} y={py + 3} textAnchor="end" fill="#fcd34d" fontSize={8} fontWeight={700} className="select-none font-mono">
+                  Q0.{idx}
+                </text>
+                <circle cx={58} cy={py} r={3.2} fill={hi ? '#f59e0b' : '#334155'} stroke="#64748b" strokeWidth={0.8} />
+              </g>
+            );
+          })}
+          {/* Thanh gá DIN phía dưới */}
+          <rect x={-56} y={58} width={112} height={11} rx={3} fill="#0f172a" stroke="#334155" strokeWidth={1} />
+          <text x={0} y={66.5} textAnchor="middle" fill="#94a3b8" fontSize={7} fontWeight={700} className="select-none font-mono">
+            IEC 61131-3 · 24VDC
           </text>
         </g>
       );

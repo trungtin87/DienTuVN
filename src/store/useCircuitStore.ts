@@ -183,6 +183,7 @@ interface CircuitState {
   plcStCode: string;
   activeMcuId: string | null;
   codeDrawerOpen: boolean;
+  codeDrawerTab: 'blocks' | 'code' | 'plc';
   gridMode: 'dots' | 'lines' | 'dashed' | 'hidden';
   snapToGridEnabled: boolean;
   textPlacementMode: boolean;
@@ -213,6 +214,8 @@ interface CircuitState {
   toggleBuzzerMute: () => void;
   setCodeDrawerOpen: (open: boolean) => void;
   toggleCodeDrawer: () => void;
+  setCodeDrawerTab: (tab: 'blocks' | 'code' | 'plc') => void;
+  openPlcDrawer: () => void;
   setBlocklyState: (state: Record<string, unknown> | null) => void;
   setBlocklyStateForMcu: (mcuId: string, state: Record<string, unknown> | null) => void;
   setArduinoCodeForMcu: (mcuId: string, code: string) => void;
@@ -420,6 +423,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     generatePlcStructuredText(initialProject.plcBlocklyState ?? DEFAULT_PLC_START_STOP_STATE),
   activeMcuId: null,
   codeDrawerOpen: false,
+  codeDrawerTab: 'blocks',
   gridMode: 'dots',
   snapToGridEnabled: true,
   textPlacementMode: false,
@@ -466,6 +470,8 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
 
   setCodeDrawerOpen: (open) => set({ codeDrawerOpen: open }),
   toggleCodeDrawer: () => set((s) => ({ codeDrawerOpen: !s.codeDrawerOpen })),
+  setCodeDrawerTab: (codeDrawerTab) => set({ codeDrawerTab }),
+  openPlcDrawer: () => set({ codeDrawerOpen: true, codeDrawerTab: 'plc' }),
 
   setBlocklyState: (blocklyState) => {
     const { projectName, components, wires, isSimulating, junctions, activeMcuId, blocklyStates, canvasTexts } = get();
