@@ -1344,13 +1344,19 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
               <text y={4} textAnchor="middle" fill="#0f172a" fontSize={12} fontWeight={700}>!</text>
             </g>
           )}
-          {properties.motorHead && properties.motorHead !== 'none' && (
+          {properties.motorHead === 'pump' && (
             <g transform={`translate(${is3p ? 50 : 46}, 0)`}>
-              <rect x={-10} y={-14} width={22} height={28} rx={5} fill={properties.motorHead === 'pump' ? '#0284c7' : '#f59e0b'} stroke="#f8fafc" strokeWidth={1.4} />
-              <line x1={12} y1={0} x2={is3p ? 22 : 18} y2={0} stroke={properties.motorHead === 'pump' ? '#0284c7' : '#f59e0b'} strokeWidth={4} />
-              <line x1={2} y1={14} x2={2} y2={is3p ? 44 : 40} stroke={properties.motorHead === 'pump' ? '#0284c7' : '#f59e0b'} strokeWidth={4} />
+              <rect x={-10} y={-14} width={22} height={28} rx={5} fill="#0284c7" stroke="#f8fafc" strokeWidth={1.4} />
+              <line x1={12} y1={0} x2={is3p ? 22 : 18} y2={0} stroke="#0284c7" strokeWidth={4.5} />
+              <line x1={2} y1={14} x2={2} y2={is3p ? 44 : 40} stroke="#0284c7" strokeWidth={4.5} />
               <text x={1} y={3.5} textAnchor="middle" fill="#ffffff" fontSize={7.5} fontWeight={700} className="select-none font-mono">
-                {properties.motorHead === 'pump' ? 'BƠM' : 'NÉN'}
+                BƠM
+              </text>
+              <text x={is3p ? 17 : 14} y={-6} textAnchor="middle" fill="#0369a1" fontSize={6.2} fontWeight={700} className="select-none font-mono">
+                OUT
+              </text>
+              <text x={-7} y={is3p ? 31 : 28} textAnchor="middle" fill="#0369a1" fontSize={6.2} fontWeight={700} className="select-none font-mono">
+                IN
               </text>
             </g>
           )}
@@ -1482,13 +1488,19 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
           <text x={0} y={1} textAnchor="middle" fill="#f8fafc" fontSize={8} fontWeight={700} className="select-none font-mono">
             M
           </text>
-          {properties.motorHead && properties.motorHead !== 'none' && (
+          {properties.motorHead === 'pump' && (
             <g transform="translate(40, 0)">
-              <rect x={-9} y={-12} width={20} height={24} rx={5} fill={properties.motorHead === 'pump' ? '#0284c7' : '#f59e0b'} stroke="#f8fafc" strokeWidth={1.3} />
-              <line x1={11} y1={0} x2={16} y2={0} stroke={properties.motorHead === 'pump' ? '#0284c7' : '#f59e0b'} strokeWidth={3.5} />
-              <line x1={2} y1={12} x2={2} y2={36} stroke={properties.motorHead === 'pump' ? '#0284c7' : '#f59e0b'} strokeWidth={3.5} />
+              <rect x={-9} y={-12} width={20} height={24} rx={5} fill="#0284c7" stroke="#f8fafc" strokeWidth={1.3} />
+              <line x1={11} y1={0} x2={16} y2={0} stroke="#0284c7" strokeWidth={4} />
+              <line x1={2} y1={12} x2={2} y2={36} stroke="#0284c7" strokeWidth={4} />
               <text x={1} y={3} textAnchor="middle" fill="#ffffff" fontSize={7} fontWeight={700} className="select-none font-mono">
-                {properties.motorHead === 'pump' ? 'BƠM' : 'NÉN'}
+                BƠM
+              </text>
+              <text x={12} y={-6} textAnchor="middle" fill="#0369a1" fontSize={6} fontWeight={700} className="select-none font-mono">
+                OUT
+              </text>
+              <text x={-7} y={26} textAnchor="middle" fill="#0369a1" fontSize={6} fontWeight={700} className="select-none font-mono">
+                IN
               </text>
             </g>
           )}
@@ -1629,37 +1641,17 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
     case 'water_tank': {
       const volL = properties.tankVolumeLiters ?? 1000;
       const elevM = properties.tankElevationM ?? 4;
-      const isUnderground = elevM < 0;
       const pct = Math.max(0, Math.min(100, isSimulating ? (simResult?.waterLevelPct ?? properties.waterLevelPct ?? 70) : (properties.waterLevelPct ?? 70)));
       const innerH = 82;
       const fillH = Math.round((pct / 100) * innerH);
       const fillY = 44 - fillH;
       return (
         <g>
-          {/* Vạch mặt đất khi đặt bể nước ngầm */}
-          {isUnderground && (
-            <g>
-              <line x1={-56} y1={-44} x2={56} y2={-44} stroke="#92400e" strokeWidth={3.5} strokeLinecap="round" strokeDasharray="8 4" />
-              <rect x={-26} y={-58} width={52} height={13} rx={3} fill="#78350f" />
-              <text x={0} y={-49} textAnchor="middle" fill="#fef3c7" fontSize={7.2} fontWeight={700} className="select-none font-mono">
-                BỂ NGẦM
-              </text>
-            </g>
-          )}
           {/* Pipe stubs */}
           <line x1={-64} y1={-32} x2={-44} y2={-32} stroke="#0284c7" strokeWidth={6} strokeLinecap="round" />
           <line x1={44} y1={36} x2={64} y2={36} stroke="#0284c7" strokeWidth={6} strokeLinecap="round" />
           {/* Tank body */}
-          <rect
-            x={-44}
-            y={-44}
-            width={88}
-            height={92}
-            rx={10}
-            fill={isUnderground ? '#cbd5e1' : '#e2e8f0'}
-            stroke={isUnderground ? '#78350f' : '#475569'}
-            strokeWidth={2.5}
-          />
+          <rect x={-44} y={-44} width={88} height={92} rx={10} fill="#e2e8f0" stroke="#475569" strokeWidth={2.5} />
           <clipPath id={`tank-clip-${component.id}`}>
             <rect x={-41} y={-40} width={82} height={84} rx={8} />
           </clipPath>
@@ -1667,7 +1659,7 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             <rect x={-41} y={fillY} width={82} height={fillH + 2} fill="#0284c7" fillOpacity={0.78} />
             <rect x={-41} y={fillY} width={82} height={4} fill="#38bdf8" fillOpacity={0.95} />
           </g>
-          <line x1={-34} y1={-44} x2={34} y2={-44} stroke={isUnderground ? '#92400e' : '#94a3b8'} strokeWidth={4} strokeLinecap="round" />
+          <line x1={-34} y1={-44} x2={34} y2={-44} stroke="#94a3b8" strokeWidth={4} strokeLinecap="round" />
           {/* Level readout */}
           <rect x={-26} y={-14} width={52} height={24} rx={5} fill="#0f172a" fillOpacity={0.82} />
           <text x={0} y={-3} textAnchor="middle" fill="#7dd3fc" fontSize={9} fontWeight={700} className="select-none font-mono">
@@ -1675,6 +1667,68 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
           </text>
           <text x={0} y={7} textAnchor="middle" fill="#e2e8f0" fontSize={7.2} fontWeight={600} className="select-none font-mono">
             {volL}L · {elevM}m
+          </text>
+        </g>
+      );
+    }
+
+    case 'underground_tank': {
+      const isInfinite = properties.infiniteSource !== false;
+      const volL = properties.tankVolumeLiters ?? 2000;
+      const depthM = Math.min(-0.5, properties.tankElevationM ?? -1.5);
+      const rawPct = isSimulating
+        ? (simResult?.waterLevelPct ?? properties.waterLevelPct ?? 100)
+        : (properties.waterLevelPct ?? 100);
+      const pct = isInfinite ? 100 : Math.max(0, Math.min(100, rawPct));
+      const innerH = 72;
+      const fillH = Math.round((pct / 100) * innerH);
+      const fillY = 38 - fillH;
+      return (
+        <g>
+          {/* Mặt đất phía trên bể ngầm */}
+          <line x1={-60} y1={-36} x2={60} y2={-36} stroke="#92400e" strokeWidth={4} strokeLinecap="round" />
+          <line x1={-56} y1={-41} x2={-46} y2={-36} stroke="#b45309" strokeWidth={1.6} />
+          <line x1={-40} y1={-41} x2={-30} y2={-36} stroke="#b45309" strokeWidth={1.6} />
+          <line x1={32} y1={-41} x2={42} y2={-36} stroke="#b45309" strokeWidth={1.6} />
+          <line x1={48} y1={-41} x2={58} y2={-36} stroke="#b45309" strokeWidth={1.6} />
+          {/* Nhãn BỂ NGẦM trên nắp bể */}
+          <rect x={-32} y={-50} width={64} height={14} rx={3} fill="#78350f" />
+          <text x={0} y={-40.5} textAnchor="middle" fill="#fef3c7" fontSize={7.2} fontWeight={700} className="select-none font-mono">
+            {isInfinite ? 'BỂ NGẦM ∞' : 'BỂ NGẦM'}
+          </text>
+          {/* Chỉ có 1 cổng hút ra OUT */}
+          <line x1={50} y1={12} x2={64} y2={12} stroke="#0369a1" strokeWidth={6} strokeLinecap="round" />
+          {/* Thành bê tông bể nước ngầm */}
+          <rect x={-50} y={-36} width={100} height={78} rx={6} fill="#cbd5e1" stroke="#78350f" strokeWidth={3} />
+          <clipPath id={`utank-clip-${component.id}`}>
+            <rect x={-46} y={-32} width={92} height={70} rx={4} />
+          </clipPath>
+          <g clipPath={`url(#utank-clip-${component.id})`}>
+            <rect x={-46} y={fillY} width={92} height={fillH + 2} fill="#0369a1" fillOpacity={0.86} />
+            <path
+              d={`M -46 ${fillY + 2} Q -30 ${fillY - 2} -14 ${fillY + 2} T 18 ${fillY + 2} T 46 ${fillY + 2}`}
+              fill="none"
+              stroke="#7dd3fc"
+              strokeWidth={2.5}
+              strokeOpacity={0.9}
+            />
+            {isInfinite && (
+              <path
+                d="M -38 22 Q -20 17 0 22 T 38 22"
+                fill="none"
+                stroke="#bae6fd"
+                strokeWidth={1.6}
+                strokeOpacity={0.55}
+              />
+            )}
+          </g>
+          {/* Thông số trực tiếp */}
+          <rect x={-32} y={-11} width={64} height={26} rx={5} fill="#0f172a" fillOpacity={0.84} />
+          <text x={0} y={1} textAnchor="middle" fill="#7dd3fc" fontSize={isInfinite ? 11.5 : 9.2} fontWeight={700} className="select-none font-mono">
+            {isInfinite ? '∞' : `${Math.round(pct)}%`}
+          </text>
+          <text x={0} y={11.5} textAnchor="middle" fill="#e2e8f0" fontSize={6.8} fontWeight={600} className="select-none font-mono">
+            {isInfinite ? `Vô cực · ${depthM}m` : `${volL}L · ${depthM}m`}
           </text>
         </g>
       );
@@ -1738,148 +1792,6 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
           <line x1={-16} y1={-4} x2={16} y2={-4} stroke={openPct > 0 ? '#ef4444' : '#94a3b8'} strokeWidth={3.5} strokeLinecap="round" />
           <text x={0} y={19} textAnchor="middle" fill="#f8fafc" fontSize={7.8} fontWeight={700} className="select-none font-mono">
             Ø{properties.nozzleOrificeMm ?? 2.5}
-          </text>
-        </g>
-      );
-    }
-
-    case 'mech_rotor': {
-      const kind = properties.mechKind ?? 'pulley';
-      const diaMm = Math.max(20, Math.min(240, properties.mechDiameterMm ?? (kind === 'fan' ? 160 : kind === 'flywheel' ? 140 : kind === 'shaft' ? 40 : 80)));
-      const teeth = Math.max(8, Math.min(60, Math.round(properties.mechTeeth ?? 24)));
-      const rpm = isSimulating ? (simResult?.actualRpm ?? 0) : 0;
-      const spinning = isSimulating && rpm > 5;
-      const dir = simResult?.motorDirection === 'ccw' ? 'reverse' : 'normal';
-      const spinDur = spinning ? `${Math.max(0.22, Math.min(2.8, 1200 / Math.max(60, rpm))).toFixed(2)}s` : '1s';
-      const overloaded = isSimulating && simResult?.status === 'overheated';
-      const visualR = Math.round(18 + ((diaMm - 20) / 220) * 20); // 18..38 px
-
-      // Sinh path răng cưa cho chế độ bánh răng
-      const buildGearPath = (rOuter: number, rInner: number, nTeeth: number) => {
-        const count = Math.max(8, Math.min(28, nTeeth));
-        const pts: string[] = [];
-        for (let i = 0; i < count; i++) {
-          const base = (i / count) * Math.PI * 2;
-          const step = (Math.PI * 2) / count;
-          const a1 = base;
-          const a2 = base + step * 0.22;
-          const a3 = base + step * 0.48;
-          const a4 = base + step * 0.72;
-          pts.push(`${(Math.cos(a1) * rInner).toFixed(1)},${(Math.sin(a1) * rInner).toFixed(1)}`);
-          pts.push(`${(Math.cos(a2) * rOuter).toFixed(1)},${(Math.sin(a2) * rOuter).toFixed(1)}`);
-          pts.push(`${(Math.cos(a3) * rOuter).toFixed(1)},${(Math.sin(a3) * rOuter).toFixed(1)}`);
-          pts.push(`${(Math.cos(a4) * rInner).toFixed(1)},${(Math.sin(a4) * rInner).toFixed(1)}`);
-        }
-        return `M ${pts.join(' L ')} Z`;
-      };
-
-      const accentColor = overloaded ? '#dc2626' : '#d97706';
-
-      return (
-        <g>
-          {/* Hai gối trục trái/phải nối thẳng tới chân IN/OUT */}
-          <line x1={-56} y1={0} x2={-visualR + 2} y2={0} stroke="#b45309" strokeWidth={4} strokeLinecap="round" />
-          <line x1={visualR - 2} y1={0} x2={56} y2={0} stroke="#b45309" strokeWidth={4} strokeLinecap="round" />
-
-          {/* Khung ngoài bảo vệ mờ khi quá tải */}
-          {overloaded && (
-            <circle cx={0} cy={0} r={visualR + 7} fill="none" stroke="#ef4444" strokeWidth={2.5} strokeDasharray="4 4" className="wire-fault-blink" />
-          )}
-
-          {/* Cụm rotor quay quanh tâm */}
-          <g
-            className={spinning ? 'motor-rotor-spin' : undefined}
-            style={spinning ? { animationDuration: spinDur, animationDirection: dir } : undefined}
-          >
-            {kind === 'gear' && (
-              <>
-                <path
-                  d={buildGearPath(visualR + 4, visualR - 3, teeth)}
-                  fill="#475569"
-                  stroke="#0f172a"
-                  strokeWidth={1.6}
-                />
-                <circle cx={0} cy={0} r={Math.max(8, visualR - 11)} fill="#64748b" stroke="#cbd5e1" strokeWidth={1.2} />
-                {[0, 120, 240].map((ang) => (
-                  <circle
-                    key={ang}
-                    cx={Math.cos((ang * Math.PI) / 180) * Math.max(8, (visualR - 8) * 0.58)}
-                    cy={Math.sin((ang * Math.PI) / 180) * Math.max(8, (visualR - 8) * 0.58)}
-                    r={Math.max(3, visualR * 0.14)}
-                    fill="#1e293b"
-                  />
-                ))}
-              </>
-            )}
-
-            {kind === 'pulley' && (
-              <>
-                <circle cx={0} cy={0} r={visualR} fill="#334155" stroke={accentColor} strokeWidth={4} />
-                <circle cx={0} cy={0} r={Math.max(10, visualR - 7)} fill="#475569" stroke="#cbd5e1" strokeWidth={1.3} strokeDasharray="5 5" />
-                {[0, 90, 180, 270].map((ang) => (
-                  <line
-                    key={ang}
-                    x1={0}
-                    y1={0}
-                    x2={Math.cos((ang * Math.PI) / 180) * (visualR - 6)}
-                    y2={Math.sin((ang * Math.PI) / 180) * (visualR - 6)}
-                    stroke="#94a3b8"
-                    strokeWidth={3}
-                  />
-                ))}
-              </>
-            )}
-
-            {kind === 'flywheel' && (
-              <>
-                <circle cx={0} cy={0} r={visualR} fill="#1e293b" stroke="#475569" strokeWidth={7} />
-                <circle cx={0} cy={0} r={visualR - 3} fill="none" stroke={accentColor} strokeWidth={1.6} strokeDasharray="6 6" />
-                {[0, 60, 120, 180, 240, 300].map((ang) => (
-                  <line
-                    key={ang}
-                    x1={0}
-                    y1={0}
-                    x2={Math.cos((ang * Math.PI) / 180) * (visualR - 6)}
-                    y2={Math.sin((ang * Math.PI) / 180) * (visualR - 6)}
-                    stroke="#94a3b8"
-                    strokeWidth={3.5}
-                  />
-                ))}
-              </>
-            )}
-
-            {kind === 'fan' && (
-              <>
-                <circle cx={0} cy={0} r={visualR + 2} fill="none" stroke="#64748b" strokeWidth={1.4} strokeDasharray="3 4" />
-                {[0, 72, 144, 216, 288].map((ang) => (
-                  <path
-                    key={ang}
-                    transform={`rotate(${ang})`}
-                    d={`M 4 -2 Q ${visualR * 0.55} ${-visualR * 0.42} ${visualR - 2} -4 Q ${visualR * 0.72} ${visualR * 0.24} 6 3 Z`}
-                    fill="#0ea5e9"
-                    fillOpacity={0.85}
-                    stroke="#0369a1"
-                    strokeWidth={1.2}
-                  />
-                ))}
-              </>
-            )}
-
-            {kind === 'shaft' && (
-              <>
-                <rect x={-visualR} y={-10} width={visualR * 2} height={20} rx={5} fill="#64748b" stroke="#0f172a" strokeWidth={1.8} />
-                <circle cx={0} cy={0} r={14} fill="#334155" stroke={accentColor} strokeWidth={2.5} />
-                <line x1={-10} y1={0} x2={10} y2={0} stroke="#fbbf24" strokeWidth={3} strokeLinecap="round" />
-                <line x1={0} y1={-10} x2={0} y2={10} stroke="#fbbf24" strokeWidth={1.6} strokeLinecap="round" />
-              </>
-            )}
-          </g>
-
-          {/* Ổ trục trung tâm cố định + nhãn thông số */}
-          <circle cx={0} cy={0} r={9} fill="#0f172a" stroke="#fbbf24" strokeWidth={2} />
-          <rect x={-26} y={visualR + 6} width={52} height={15} rx={4} fill="#0f172a" fillOpacity={0.88} />
-          <text x={0} y={visualR + 16.5} textAnchor="middle" fill="#fbbf24" fontSize={8.2} fontWeight={700} className="select-none font-mono">
-            {kind === 'gear' ? `Z${teeth}` : `Ø${diaMm}`}
           </text>
         </g>
       );

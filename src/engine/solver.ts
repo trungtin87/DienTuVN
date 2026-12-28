@@ -25,7 +25,6 @@ import {
   SPEAKER_BAND_SPECS,
 } from './physics';
 import { solveHydraulics } from './hydraulics';
-import { solveMechanics } from './mechanics';
 import type {
   CircuitComponent,
   ComponentSimulationResult,
@@ -3535,10 +3534,8 @@ export function solveCircuit(
       options.tankLevels ?? {},
       options.dt ?? 0
     );
-    const mech = solveMechanics(components, wires, single.components, single.wires);
-    const extraWarnings = [...hyd.warnings, ...mech.warnings];
-    if (extraWarnings.length > 0) {
-      single.warnings = [...single.warnings, ...extraWarnings];
+    if (hyd.warnings.length > 0) {
+      single.warnings = [...single.warnings, ...hyd.warnings];
     }
     return single;
   }
@@ -3609,11 +3606,9 @@ export function solveCircuit(
     options.tankLevels ?? {},
     options.dt ?? 0
   );
-  const mech = solveMechanics(components, wires, result.components, result.wires);
-  const extraWarnings = [...hyd.warnings, ...mech.warnings];
   return {
     ...result,
-    warnings: extraWarnings.length > 0 ? [...result.warnings, ...extraWarnings] : result.warnings,
+    warnings: hyd.warnings.length > 0 ? [...result.warnings, ...hyd.warnings] : result.warnings,
     opticalLinks,
     wirelessLinks,
   };

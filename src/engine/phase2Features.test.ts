@@ -84,7 +84,7 @@ test('Péc tưới phun: lưu lượng L/h tỉ lệ thuận với căn bậc 2 
   assert.ok(Math.abs(qHighPressure / qFull - 2) < 0.15, 'Áp suất x4 phải cho lưu lượng x2');
 });
 
-test('Động cơ gắn đầu máy bơm / máy nén: dừng thì áp = 0, chạy thì sinh áp & lưu lượng', () => {
+test('Động cơ gắn đầu máy bơm nước: dừng thì áp = 0, chạy thì sinh áp & lưu lượng', () => {
   const stopped = computeMotorHeadOutput('motor_1p', 'pump', 0, 1450, 750, false);
   assert.equal(stopped.pressureBar, 0);
   assert.equal(stopped.flowRateLph, 0);
@@ -94,9 +94,9 @@ test('Động cơ gắn đầu máy bơm / máy nén: dừng thì áp = 0, chạ
   assert.ok(pump.pressureBar > 2, 'Đầu bơm chạy định mức phải sinh áp > 2 bar');
   assert.ok(pump.flowRateLph > 1000, 'Đầu bơm chạy định mức phải có lưu lượng > 1000 L/h');
 
-  const comp = computeMotorHeadOutput('motor_3p', 'compressor', 1450, 1450, 1500, true);
-  assert.equal(comp.headType, 'compressor');
-  assert.ok(comp.pressureBar > pump.pressureBar, 'Máy nén khí 3 pha phải cho áp cao hơn bơm 1 pha');
+  const pump3p = computeMotorHeadOutput('motor_3p', 'pump', 1450, 1450, 1500, true);
+  assert.equal(pump3p.headType, 'pump');
+  assert.ok(pump3p.pressureBar > pump.pressureBar, 'Bơm 3 pha phải cho áp cao hơn bơm 1 pha');
 });
 
 test('Tách bạch đồ thị điện & thủy lực: đường ống nước không bao giờ gây ngắn mạch điện', () => {
@@ -173,12 +173,23 @@ test('Chuỗi thủy lực hoàn chỉnh: Bồn cao → Van điện từ → Pé
 test('Cảnh báo quá áp đường ống khi bơm áp cao cấp vào ống PVC mỏng chịu áp thấp', () => {
   const components: CircuitComponent[] = [
     makeComp('bt1', 'battery_9v', 100, 100, { voltage: 12 }),
+    makeComp('bn1', 'underground_tank', 180, 260, { tankVolumeLiters: 2000, tankElevationM: -1.5, waterLevelPct: 80 }),
     makeComp('m1', 'motor_dc', 280, 120, { voltage: 12, motorHead: 'pump' }),
     makeComp('tk1', 'water_tank', 480, 120, { tankVolumeLiters: 1000, tankElevationM: 2, waterLevelPct: 40 }),
   ];
   const wires: Wire[] = [
     { id: 'w1', from: { componentId: 'bt1', pin: 'pos' }, to: { componentId: 'm1', pin: 'pos' }, color: '#ef4444' },
     { id: 'w2', from: { componentId: 'm1', pin: 'neg' }, to: { componentId: 'bt1', pin: 'neg' }, color: '#334155' },
+    {
+      id: 'p_in_1',
+      kind: 'pipe',
+      from: { componentId: 'bn1', pin: 'out' },
+      to: { componentId: 'm1', pin: 'p_in' },
+      color: '#0369a1',
+      pipeDiameterMm: 32,
+      pipeWallMm: 3.0,
+      pipeMaterial: 'hdpe',
+    },
     {
       id: 'p1',
       kind: 'pipe',
@@ -196,5 +207,24 @@ test('Cảnh báo quá áp đường ống khi bơm áp cao cấp vào ống PVC
   assert.ok(
     res.warnings.some((w) => w.code === 'pipe_overpressure' && w.wireId === 'p1'),
     'Phải có cảnh báo pipe_overpressure trỏ đúng ống p1'
+  );
+});
+
+test('Bơm nước không nối cổng hút IN vào bể nước thì không có áp suất và cảnh báo pump_dry_run', () => {
+  const components: CircuitComponent[] = [
+    makeComp('bt1', 'battery_9v', 100, 100, { voltage: 12 }),
+    makeComp('m1', 'motor_dc', 280, 120, { voltage: 12, motorHead: 'pump' }),
+    makeComp('tk1', 'water_tank', 480, 120, { tankVolumeLiters: 1000, tankElevationM: 2, waterLevelPct: 0 }),
+  ];
+  const wires: Wire[] = [
+    { id: 'w1', from: { componentId: 'bt1', pin: 'pos' }, to: { componentId: 'm1', pin: 'pos' }, color: '#ef4444' },
+    { id: 'w2', from: { componentId: 'm1', pin: 'neg' }, to: { componentId: 'bt1', pin: 'neg' }, color: '#334155' },
+  ];
+  const res = solveCircuit(components, wires);
+  assert.equal(res.components.m1.pressureBar, 0, 'Bơm không có cổng IN nối nguồn thì áp phải = 0');
+  assert.equal(res.components.m1.flowRateLph, 0, 'Bơm không có cổng IN nối nguồn thì lưu lượng phải = 0');
+  assert.ok(
+    res.warnings.some((w) => w.code === 'pump_dry_run' && w.componentId === 'm1'),
+    'Phải cảnh báo pump_dry_run khi bơm chưa nối cổng hút IN'
   );
 });

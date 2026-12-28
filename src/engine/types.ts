@@ -100,10 +100,9 @@ export type ComponentType =
   | 'reg_3v3'
   // Hydraulics & Irrigation
   | 'water_tank'
+  | 'underground_tank'
   | 'solenoid_valve'
   | 'sprinkler_valve'
-  // Mechanical Transmission (1 polymorphic rotary component parameterized by mechKind)
-  | 'mech_rotor'
   // Grounding & Industrial PLC
   | 'ground_pe'
   | 'plc_unit';
@@ -128,15 +127,11 @@ export type ThermalState = 'normal' | 'warm' | 'overheated' | 'burned';
 
 export type SpeakerBand = 'bass' | 'mid' | 'treble';
 
-export type MotorHeadType = 'none' | 'pump' | 'compressor';
+export type MotorHeadType = 'none' | 'pump';
 
 export type PipeMaterial = 'pvc' | 'hdpe' | 'steel';
 
-export type WireKind = 'wire' | 'pipe' | 'belt';
-
-export type MechKind = 'shaft' | 'pulley' | 'gear' | 'flywheel' | 'fan';
-
-export type BeltType = 'belt' | 'chain' | 'gear_mesh' | 'shaft_link';
+export type WireKind = 'wire' | 'pipe';
 
 export interface WireJunction {
   id: string;
@@ -251,14 +246,16 @@ export interface CircuitComponentProperties {
   ratedCurrent?: number;
   /** Simulate mechanically stalled/locked rotor condition */
   lockedRotor?: boolean;
-  /** Optional mechanical head attached to motor shaft ('none' | 'pump' | 'compressor') */
+  /** Optional water pump head attached to motor shaft ('none' | 'pump') */
   motorHead?: MotorHeadType;
   /** Water tank volume in liters (200..20000) */
   tankVolumeLiters?: number;
-  /** Water tank base elevation above ground in meters (0..25) */
+  /** Water tank base elevation above ground in meters (0..25 for elevated, negative for underground) */
   tankElevationM?: number;
   /** Water tank initial/manual water level percentage (0..100) */
   waterLevelPct?: number;
+  /** Infinite water source for underground tank (never drains when pumped) */
+  infiniteSource?: boolean;
   /** Solenoid valve internal orifice diameter in mm */
   valveOrificeMm?: number;
   /** Sprinkler/nozzle orifice diameter in mm (1.0..8.0) */
@@ -269,14 +266,6 @@ export interface CircuitComponentProperties {
   valveOpenPct?: number;
   /** Rated maximum pressure in bar for valve / tank / head */
   maxPressureBar?: number;
-  /** Polymorphic mechanical rotary part mode ('shaft' | 'pulley' | 'gear' | 'flywheel' | 'fan') */
-  mechKind?: MechKind;
-  /** Effective pitch diameter in mm for pulley/gear/flywheel/fan or motor shaft coupling (20..240) */
-  mechDiameterMm?: number;
-  /** Tooth count when mechKind === 'gear' (8..60) */
-  mechTeeth?: number;
-  /** Mechanical load torque in Nm applied on this rotor (0..50) */
-  mechLoadNm?: number;
   /** Earth grounding resistance in Ohms for ground_pe (0.5..100) */
   groundResistanceOhm?: number;
   /** Grounding terminal type: protective earth PE, signal GND, or PEN */
@@ -406,10 +395,6 @@ export interface Wire {
   pipeMaterial?: PipeMaterial;
   /** Optional pipe rated pressure in bar */
   pipeMaxPressureBar?: number;
-  /** Optional mechanical linkage type (for kind === 'belt') */
-  beltType?: BeltType;
-  /** Crossed flat/V belt reverses rotation direction */
-  beltCrossed?: boolean;
   /** Optional user-placed bend waypoints for manual wire routing */
   waypoints?: WireWaypoint[];
   /** Wire conductor cross-section in mm² (default 1.5 mm² for backward compatibility) */
@@ -546,17 +531,21 @@ export interface ComponentSimulationResult {
   speakerVolume?: number;
   /** Live simulated component temperature in Celsius */
   temperatureC?: number;
-  /** For Motors with pump/compressor head or hydraulic parts: flow rate in L/h */
+  /** For Motors with pump head or hydraulic parts: flow rate in L/h */
   flowRateLph?: number;
-  /** For Motors with pump/compressor head or hydraulic parts: pressure in bar */
+  /** For Motors with pump head or hydraulic parts: pressure in bar */
   pressureBar?: number;
+  /** For Motors with pump head: equivalent water column head in meters */
+  headM?: number;
+  /** For Motors with pump head: shaft hydraulic output power in Watts */
+  hydraulicPowerW?: number;
   /** For Water tank: live water level 0..100 % */
   waterLevelPct?: number;
   /** For Water tank: auto-computed physical dimensions */
   tankDims?: { widthCm: number; depthCm: number; heightCm: number; wallMm: number };
   /** For Solenoid / Sprinkler valve: open state */
   valveOpen?: boolean;
-  /** For Motors: attached mechanical head type */
+  /** For Motors: attached water pump head type */
   headType?: MotorHeadType;
   /** For Ultrasonic HC-SR04: target distance in cm */
   distanceCm?: number;
@@ -566,16 +555,6 @@ export interface ComponentSimulationResult {
   actualRpm?: number;
   /** For Motors: rated nameplate speed in RPM */
   ratedRpm?: number;
-  /** For Mechanical rotors / motors: output torque in Nm */
-  torqueNm?: number;
-  /** For Mechanical rotors: mechanical transmission ratio vs driving motor */
-  mechRatio?: number;
-  /** For Mechanical rotors: rotational inertia J in kg·m² (flywheel / heavy pulley) */
-  inertiaKgM2?: number;
-  /** For Mechanical rotors: angular kinetic energy in Joules */
-  kineticEnergyJ?: number;
-  /** For Mechanical fan: relative airflow in m³/h */
-  airflowM3h?: number;
   /** For Grounding PE terminal: bonded earth status */
   peGrounded?: boolean;
   /** For PLC controller: live digital output states (%QX0.0..%QX0.3) */
@@ -635,16 +614,10 @@ export interface WireSimulationResult {
   pressureBar?: number;
   /** For pipes: water flow velocity in m/s */
   velocityMs?: number;
+  /** For pipes: Darcy-Weisbach simplified friction pressure drop in bar */
+  frictionLossBar?: number;
   /** For pipes: true when pressure exceeds rated max pressure */
   pipeBurst?: boolean;
-  /** For mechanical belts/links (kind === 'belt'): transmission ratio (driver / driven) */
-  mechRatio?: number;
-  /** For mechanical belts/links: transmitted RPM */
-  mechRpm?: number;
-  /** For mechanical belts/links: transmitted torque in Nm */
-  mechTorqueNm?: number;
-  /** For mechanical belts/links: true if rotation is reversed across this link */
-  mechReversed?: boolean;
 }
 
 export interface SimulationWarning {
@@ -663,7 +636,6 @@ export interface SimulationWarning {
     | 'motor_overheat'
     | 'burned'
     | 'pipe_overpressure'
-    | 'mech_overload'
     | 'pump_dry_run';
   message: string;
 }

@@ -20,7 +20,6 @@ import {
   getPinWorldPosition,
 } from '../../engine/componentMeta';
 import { isFluidPin } from '../../engine/hydraulics';
-import { isMechPin } from '../../engine/mechanics';
 import { getTemperatureColor, SPEAKER_BAND_SPECS } from '../../engine/physics';
 import type { CircuitComponent, ComponentType, WireEndpoint } from '../../engine/types';
 import { GRID_SIZE, snapToGrid, useCircuitStore } from '../../store/useCircuitStore';
@@ -1498,18 +1497,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                                             : 'DỪNG'
                                         : comp.type === 'water_tank'
                                           ? `${Math.round(simRes.waterLevelPct ?? comp.properties.waterLevelPct ?? 70)}% · ${(simRes.pressureBar ?? 0).toFixed(2)} bar`
-                                          : comp.type === 'solenoid_valve'
-                                            ? simRes.valveOpen
-                                              ? `MỞ · ${(simRes.pressureBar ?? 0).toFixed(2)} bar`
-                                              : 'ĐÓNG'
-                                            : comp.type === 'sprinkler_valve'
-                                              ? (simRes.flowRateLph ?? 0) > 0.5
-                                                ? `${Math.round(simRes.flowRateLph ?? 0)} L/h · ${(simRes.pressureBar ?? 0).toFixed(2)} bar`
-                                                : 'KHÔNG ÁP'
-                                              : comp.type === 'mech_rotor'
-                                                ? (simRes.actualRpm ?? 0) > 5
-                                                  ? `${simRes.motorDirection === 'ccw' ? '↺' : '↻'} ${simRes.actualRpm ?? 0} RPM · ${(simRes.torqueNm ?? 0).toFixed(1)} Nm`
-                                                  : 'DỪNG'
+                                          : comp.type === 'underground_tank'
+                                            ? comp.properties.infiniteSource !== false
+                                              ? '∞ Vô cực · Bể ngầm'
+                                              : `${Math.round(simRes.waterLevelPct ?? comp.properties.waterLevelPct ?? 85)}% · Bể ngầm`
+                                            : comp.type === 'solenoid_valve'
+                                              ? simRes.valveOpen
+                                                ? `MỞ · ${(simRes.pressureBar ?? 0).toFixed(2)} bar`
+                                                : 'ĐÓNG'
+                                              : comp.type === 'sprinkler_valve'
+                                                ? (simRes.flowRateLph ?? 0) > 0.5
+                                                  ? `${Math.round(simRes.flowRateLph ?? 0)} L/h · ${(simRes.pressureBar ?? 0).toFixed(2)} bar`
+                                                  : 'KHÔNG ÁP'
                                                 : comp.type === 'buzzer'
                                                 ? simRes.buzzerFreq
                                                   ? `KÊU · ${Math.round(simRes.buzzerFreq)}Hz`
@@ -1536,8 +1535,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                                                           : 'NHẢ (OFF)'
                                                         : comp.type === 'motor_1p' || comp.type === 'motor_3p'
                                                           ? simRes.status === 'running'
-                                                            ? (comp.properties.motorHead ?? 'none') !== 'none'
-                                                              ? `${comp.properties.motorHead === 'compressor' ? 'NÉN' : 'BƠM'} · ${(simRes.pressureBar ?? 0).toFixed(1)} bar`
+                                                            ? comp.properties.motorHead === 'pump'
+                                                              ? (simRes.pressureBar ?? 0) > 0.05
+                                                                ? `BƠM · ${(simRes.pressureBar ?? 0).toFixed(1)} bar`
+                                                                : 'KHÔNG NƯỚC (IN)'
                                                               : `${simRes.actualRpm ?? 0} RPM · ${simRes.current.toFixed(2)}A`
                                                             : 'DỪNG'
                                                           : comp.type === 'transformer'
@@ -1606,10 +1607,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     const labelY = Math.abs(pos.dirX) > 0 ? -11 : 3;
 
                     const isFluid = isFluidPin(comp.type, pin.id);
-                    const isMech = isMechPin(comp.type, pin.id);
                     const hideInactivePumpPin =
                       (pin.id === 'p_out' || pin.id === 'p_in') &&
-                      (comp.properties.motorHead ?? 'none') === 'none' &&
+                      comp.properties.motorHead !== 'pump' &&
                       !isWireConnected &&
                       !isHovered &&
                       !isSource &&
@@ -1633,7 +1633,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         {(isHovered || isSource) && (
                           <circle
                             r={isBreadboard ? 7 : isJunction ? 9 : 10}
-                            fill={isSource ? '#0284c7' : isMech ? '#f59e0b' : '#38bdf8'}
+                            fill={isSource ? '#0284c7' : '#38bdf8'}
                             fillOpacity={0.32}
                           />
                         )}
@@ -1660,15 +1660,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                                   ? isWireConnected
                                     ? 'fill-cyan-600 stroke-white dark:stroke-slate-900'
                                     : 'fill-cyan-100 dark:fill-cyan-950 stroke-cyan-600 dark:stroke-cyan-400'
-                                  : isMech
-                                    ? isWireConnected
-                                      ? 'fill-amber-500 stroke-white dark:stroke-slate-900'
-                                      : 'fill-amber-100 dark:fill-amber-950 stroke-amber-600 dark:stroke-amber-400'
-                                    : isWireConnected
-                                      ? 'fill-slate-800 dark:fill-slate-100 stroke-white dark:stroke-slate-900'
-                                      : isBreadboard
-                                        ? 'fill-slate-700 stroke-slate-400'
-                                        : 'fill-white dark:fill-slate-900 stroke-sky-600 dark:stroke-sky-400'
+                                  : isWireConnected
+                                    ? 'fill-slate-800 dark:fill-slate-100 stroke-white dark:stroke-slate-900'
+                                    : isBreadboard
+                                      ? 'fill-slate-700 stroke-slate-400'
+                                      : 'fill-white dark:fill-slate-900 stroke-sky-600 dark:stroke-sky-400'
                           }
                           strokeWidth={isBreadboard ? 1 : isJunction ? 1.8 : 2}
                         />

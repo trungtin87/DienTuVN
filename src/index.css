@@ -176,6 +176,38 @@ body,
   animation: speaker-cone-pulse 0.25s ease-in-out infinite;
 }
 
+@keyframes pipe-flow-fwd {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.wire-flow-fwd {
+  animation-name: pipe-flow-fwd;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes pipe-burst-spray {
+  0% {
+    transform: translateY(0) scale(0.7);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(-20px) scale(1.25);
+    opacity: 0;
+  }
+}
+
+.pipe-burst-spray {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pipe-burst-spray 0.65s ease-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .wire-current-flow,
   .wire-ac-flow,
@@ -186,7 +218,9 @@ body,
   .buzzer-wave,
   .wire-heat-pulse,
   .wire-fault-blink,
-  .speaker-cone-pulse {
+  .speaker-cone-pulse,
+  .wire-flow-fwd,
+  .pipe-burst-spray {
     animation: none;
   }
 }

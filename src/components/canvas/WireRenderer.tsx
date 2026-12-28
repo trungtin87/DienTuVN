@@ -356,30 +356,27 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
   }
 
   const isPipe = wire.kind === 'pipe';
-  const isBelt = wire.kind === 'belt';
   const isPipeBurst = isPipe && isSimulating && Boolean(simResult?.pipeBurst);
-  const isBurned = !isPipe && !isBelt && Boolean(wire.burned);
+  const isBurned = !isPipe && Boolean(wire.burned);
   const isActive = isSimulating && !isBurned && simResult?.active;
   const current = simResult?.current ?? 0;
-  const thermal = !isPipe && !isBelt && isSimulating
+  const thermal = !isPipe && isSimulating
     ? evaluateWireThermal(isBurned ? 0 : current, wire.gaugeMm2, isBurned)
     : evaluateWireThermal(0, wire.gaugeMm2, isBurned);
-  const isOverheated = !isPipe && !isBelt && isSimulating && !isBurned && thermal.thermalState === 'overheated';
+  const isOverheated = !isPipe && isSimulating && !isBurned && thermal.thermalState === 'overheated';
   const displayStroke = isBurned || isPipeBurst ? '#dc2626' : (thermal.colorOverride ?? wire.color);
-  const isHot = !isPipe && !isBelt && isSimulating && !isBurned && (thermal.thermalState === 'warm' || thermal.thermalState === 'overheated');
+  const isHot = !isPipe && isSimulating && !isBurned && (thermal.thermalState === 'warm' || thermal.thermalState === 'overheated');
   const isFaultWire = isBurned || isOverheated || isPipeBurst;
 
   const pipeStrokeW = isPipe
     ? Math.max(6, Math.min(13, (wire.pipeDiameterMm ?? 25) * 0.24))
     : 0;
 
-  // Speed proportional to current magnitude, pipe flow rate, or mechanical RPM
+  // Tốc độ dòng chảy tỷ lệ cường độ dòng điện hoặc lưu lượng ống nước
   const durationSec = isPipe
     ? Math.max(0.35, Math.min(1.6, 1200 / Math.max(100, simResult?.flowRateLph ?? 200)))
-    : isBelt
-      ? Math.max(0.25, Math.min(1.8, 900 / Math.max(80, simResult?.mechRpm ?? 300)))
-      : Math.max(0.28, Math.min(1.6, 0.018 / Math.max(0.005, Math.abs(current))));
-  const reverse = isBelt ? Boolean(simResult?.mechReversed) : !isPipe && current < 0;
+    : Math.max(0.28, Math.min(1.6, 0.018 / Math.max(0.005, Math.abs(current))));
+  const reverse = !isPipe && current < 0;
 
   // Midpoint anchors for quick click-and-drag bend insertion when selected
   const handleAnchors: Point[] = [
@@ -476,7 +473,7 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
             <path
               d={d}
               fill="none"
-              stroke="#38bdf8"
+              stroke={isPipeBurst ? '#93c5fd' : '#38bdf8'}
               strokeWidth={Math.max(2.2, pipeStrokeW - 4.5)}
               strokeDasharray="6 10"
               strokeLinecap="round"
@@ -485,40 +482,48 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
               style={{ animationDuration: `${durationSec.toFixed(2)}s` }}
             />
           )}
-        </>
-      ) : isBelt ? (
-        <>
-          <path
-            d={d}
-            fill="none"
-            stroke={wire.beltType === 'shaft_link' ? '#475569' : wire.beltType === 'chain' ? '#78350f' : wire.beltType === 'gear_mesh' ? '#b45309' : '#1e293b'}
-            strokeWidth={wire.beltType === 'shaft_link' ? (isSelected ? 10 : 8) : (isSelected ? 8 : 6)}
-            strokeDasharray={wire.beltType === 'gear_mesh' ? '4 5' : undefined}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <path
-            d={d}
-            fill="none"
-            stroke={wire.beltType === 'shaft_link' ? '#cbd5e1' : '#fbbf24'}
-            strokeWidth={wire.beltType === 'shaft_link' ? 2.8 : wire.beltType === 'chain' ? 2.4 : 2.0}
-            strokeDasharray={wire.beltType === 'shaft_link' ? undefined : wire.beltType === 'chain' ? '3 5' : '6 8'}
-            strokeOpacity={wire.beltType === 'shaft_link' ? 0.85 : 0.9}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className={
-              isSimulating && (simResult?.mechRpm ?? 0) > 5 && wire.beltType !== 'shaft_link'
-                ? reverse
-                  ? 'pointer-events-none wire-flow-rev'
-                  : 'pointer-events-none wire-flow-fwd'
-                : 'pointer-events-none'
-            }
-            style={
-              isSimulating && (simResult?.mechRpm ?? 0) > 5
-                ? { animationDuration: `${durationSec.toFixed(2)}s` }
-                : undefined
-            }
-          />
+          {(() => {
+            const pts = polyPts.length >= 2 ? polyPts : [p1, p2];
+            const midSeg = Math.floor((pts.length - 1) / 2);
+            const midA = pts[midSeg];
+            const midB = pts[midSeg + 1] ?? midA;
+            const mx = (midA.x + midB.x) / 2;
+            const my = (midA.y + midB.y) / 2;
+            const pBar = simResult?.pressureBar ?? 0;
+            const vMs = simResult?.velocityMs ?? 0;
+            const segLen = Math.hypot(midB.x - midA.x, midB.y - midA.y);
+            const showTelemetry =
+              isSimulating && !isPipeBurst && (isSelected || (pBar > 0.25 && segLen >= 88));
+            return (
+              <>
+                {isPipeBurst && (
+                  <g transform={`translate(${mx}, ${my})`} className="pointer-events-none">
+                    {/* Tia nước phun vỡ ống */}
+                    <circle cx={-8} cy={-6} r={3} fill="#38bdf8" className="pipe-burst-spray" style={{ animationDelay: '0s' }} />
+                    <circle cx={0} cy={-8} r={3.5} fill="#bae6fd" className="pipe-burst-spray" style={{ animationDelay: '0.18s' }} />
+                    <circle cx={9} cy={-5} r={2.8} fill="#0ea5e9" className="pipe-burst-spray" style={{ animationDelay: '0.35s' }} />
+                    <circle cx={-4} cy={-10} r={2.2} fill="#e0f2fe" className="pipe-burst-spray" style={{ animationDelay: '0.5s' }} />
+                    {/* Vết nứt chữ X đỏ */}
+                    <path d="M -6 -6 L 6 6 M 6 -6 L -6 6" stroke="#ffffff" strokeWidth={3} strokeLinecap="round" />
+                    <path d="M -6 -6 L 6 6 M 6 -6 L -6 6" stroke="#991b1b" strokeWidth={1.6} strokeLinecap="round" />
+                    {/* Nhãn cảnh báo vỡ ống */}
+                    <rect x={-40} y={-34} width={80} height={17} rx={4} fill="#dc2626" stroke="#fef2f2" strokeWidth={1} />
+                    <text x={0} y={-22.5} textAnchor="middle" fill="#ffffff" fontSize={8.2} fontWeight={700} className="select-none font-mono">
+                      VỠ ỐNG! {pBar.toFixed(1)}b
+                    </text>
+                  </g>
+                )}
+                {showTelemetry && (
+                  <g transform={`translate(${mx}, ${my - 16})`} className="pointer-events-none">
+                    <rect x={-37} y={-9} width={74} height={14} rx={4} fill="#0f172a" fillOpacity={isSelected ? 0.92 : 0.78} />
+                    <text x={0} y={1} textAnchor="middle" fill="#7dd3fc" fontSize={7.1} fontWeight={600} className="select-none font-mono">
+                      {pBar.toFixed(1)} bar · {vMs.toFixed(1)} m/s
+                    </text>
+                  </g>
+                )}
+              </>
+            );
+          })()}
         </>
       ) : (
         <path

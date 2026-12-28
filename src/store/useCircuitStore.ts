@@ -15,6 +15,7 @@ import { solveCircuit } from '../engine/solver';
 import {
   computePipeRatedPressureBar,
   isFluidPin,
+  isTankComponent,
   PIPE_MATERIAL_SPECS,
   solveHydraulics,
 } from '../engine/hydraulics';
@@ -22,10 +23,6 @@ import {
   DEFAULT_PLC_START_STOP_STATE,
   generatePlcStructuredText,
 } from '../engine/plcBlockly';
-import {
-  BELT_TYPE_SPECS,
-  isMechPin,
-} from '../engine/mechanics';
 import {
   getWirePolylinePoints,
   projectPointToPolyline,
@@ -36,7 +33,6 @@ import {
   generateNextDesignator,
 } from '../utils/designator';
 import type {
-  BeltType,
   CircuitComponent,
   CircuitComponentProperties,
   CircuitProject,
@@ -289,13 +285,6 @@ interface CircuitState {
       pipeWallMm?: number;
       pipeMaterial?: PipeMaterial;
       pipeMaxPressureBar?: number;
-    }
-  ) => void;
-  updateBeltProps: (
-    id: string,
-    patch: {
-      beltType?: BeltType;
-      beltCrossed?: boolean;
     }
   ) => void;
   updateWireWaypoints: (id: string, waypoints: WireWaypoint[] | undefined, recordHistory?: boolean) => void;
@@ -910,23 +899,17 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       (fromComp && isFluidPin(fromComp.type, from.pin)) ||
         (toComp && isFluidPin(toComp.type, to.pin))
     );
-    const isBelt = !isPipe && Boolean(
-      (fromComp && isMechPin(fromComp.type, from.pin)) ||
-        (toComp && isMechPin(toComp.type, to.pin))
-    );
 
     const color = isPipe
       ? PIPE_MATERIAL_SPECS.pvc.color
-      : isBelt
-        ? BELT_TYPE_SPECS.belt.color
-        : from.pin === 'neg' ||
-            to.pin === 'neg' ||
-            from.pin === 'cathode' ||
-            to.pin === 'cathode' ||
-            from.pin === 'gnd' ||
-            to.pin === 'gnd'
-          ? '#334155'
-          : state.activeWireColor;
+      : from.pin === 'neg' ||
+          to.pin === 'neg' ||
+          from.pin === 'cathode' ||
+          to.pin === 'cathode' ||
+          from.pin === 'gnd' ||
+          to.pin === 'gnd'
+        ? '#334155'
+        : state.activeWireColor;
 
     const cleanWaypoints = waypoints && waypoints.length > 0
       ? waypoints.map((pt) => ({ x: snapToGrid(pt.x), y: snapToGrid(pt.y) }))
@@ -940,13 +923,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
           pipeMaterial: 'pvc' as const,
           pipeMaxPressureBar: computePipeRatedPressureBar(25, 2.0, 'pvc'),
         }
-      : isBelt
-        ? {
-            kind: 'belt' as const,
-            beltType: 'belt' as const,
-            beltCrossed: false,
-          }
-        : {};
+      : {};
 
     const newWire: Wire = cleanWaypoints
       ? { id, from, to, color, ...basePipeProps, waypoints: cleanWaypoints }
@@ -1112,27 +1089,6 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
         pipeMaterial: nextMat,
         pipeMaxPressureBar: patch.pipeMaxPressureBar ?? autoMaxP,
         color: PIPE_MATERIAL_SPECS[nextMat]?.color ?? w.color,
-      };
-    });
-    set({
-      wires,
-      simulationResult: computeInstantSim(state.isSimulating, state.components, wires, state.junctions),
-    });
-    persist(state.projectName, state.components, wires, state.blocklyState, state.junctions);
-  },
-
-  updateBeltProps: (id, patch) => {
-    const state = get();
-    state.commitHistory();
-    const wires = state.wires.map((w) => {
-      if (w.id !== id) return w;
-      const nextType: BeltType = patch.beltType ?? w.beltType ?? 'belt';
-      return {
-        ...w,
-        kind: 'belt' as const,
-        beltType: nextType,
-        beltCrossed: patch.beltCrossed ?? w.beltCrossed ?? false,
-        color: BELT_TYPE_SPECS[nextType]?.color ?? w.color,
       };
     });
     set({
@@ -1648,7 +1604,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const hasOverheatedWire = simulationResult
       ? Object.values(simulationResult.wires).some((w) => w.thermalState === 'overheated')
       : false;
-    const hasWaterTank = components.some((c) => c.type === 'water_tank');
+    const hasWaterTank = components.some((c) => isTankComponent(c.type));
 
     const oscChanged =
       has555 && Object.keys(nextOsc).some((id) => Boolean(prevOsc[id]) !== Boolean(nextOsc[id]));
@@ -1891,7 +1847,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
         result.wires[w.id] = { ...wr, temperatureC: wireTemps[w.id] };
       }
     }
-    if (nextComponents.some((c) => c.type === 'water_tank')) {
+    if (nextComponents.some((c) => isTankComponent(c.type))) {
       const hydTick = solveHydraulics(
         nextComponents,
         nextWires,

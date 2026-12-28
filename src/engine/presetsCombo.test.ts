@@ -6,7 +6,7 @@ import { compileBlocklyWorkspace, McuBlocklyRunner } from './blocklyRuntime';
 import { generateArduinoCppFromBlockly } from './arduinoBlockly';
 import { generatePlcLadderText, generatePlcStructuredText } from './plcBlockly';
 
-test('Mạch mẫu tổng hợp PLC + Thủy lực + Cơ khí hoạt động đầy đủ và không lỗi chập', () => {
+test('Mạch mẫu tổng hợp PLC + Bể ngầm, Bơm nước & Van péc hoạt động đầy đủ và không lỗi chập', () => {
   const preset = CIRCUIT_PRESETS.find((p) => p.id === 'plc_hydraulic_mech_combo');
   assert.ok(preset, 'Phải có preset plc_hydraulic_mech_combo');
 
@@ -20,11 +20,9 @@ test('Mạch mẫu tổng hợp PLC + Thủy lực + Cơ khí hoạt động đ�
   assert.equal(res.components.sv_1.valveOpen, true, 'Van điện từ 24V phải mở');
   assert.ok((res.components.pr_1.flowRateLph ?? 0) > 10, 'Péc tưới phải có lưu lượng phun > 10 L/h');
 
-  // Truyền động cơ khí puly -> bánh răng -> cánh quạt gió
-  assert.ok((res.components.mr_pulley.actualRpm ?? 0) > 0, 'Puly phải quay');
-  assert.ok((res.components.mr_gear.actualRpm ?? 0) > 0, 'Bánh răng phải quay');
-  assert.ok((res.components.mr_fan.actualRpm ?? 0) > 0, 'Quạt gió phải quay');
-  assert.ok((res.components.mr_fan.airflowM3h ?? 0) > 0, 'Quạt gió phải tạo lưu lượng gió');
+  // Không còn linh kiện hay dây đai cơ khí trong mạch mẫu
+  assert.ok(!preset.project.components.some((c) => c.id.startsWith('mr_')));
+  assert.equal(preset.project.components.find((c) => c.id === 'tk_sump')?.type, 'underground_tank');
 
   // Kiểm tra chương trình PLC đi kèm
   assert.ok(preset.project.plcBlocklyState, 'Phải kèm plcBlocklyState');
@@ -39,24 +37,66 @@ test('Mạch mẫu tổng hợp PLC + Thủy lực + Cơ khí hoạt động đ�
     (w) =>
       w.code === 'pipe_overpressure' ||
       w.code === 'wire_burned' ||
-      w.code === 'mech_overload' ||
       w.code === 'pump_dry_run'
   );
   assert.equal(critical.length, 0, `Không được có lỗi nghiêm trọng: ${JSON.stringify(critical)}`);
 
-  // Kiểm tra bể nước ngầm (tankElevationM < 0) có áp tĩnh đầu ra = 0 bar
+  // Kiểm tra bể nước ngầm có áp tĩnh đầu ra = 0 bar, chỉ có 1 cổng OUT và ống hút có lưu lượng
   assert.equal(res.components.tk_sump.pressureBar, 0, 'Bể nước ngầm không tự sinh áp trọng lực đầu ra');
   assert.ok((res.wires.wp_suction?.flowRateLph ?? 0) > 100, 'Ống hút nối bể ngầm vào cổng IN phải có lưu lượng');
 
-  // Khi bể nước ngầm cạn (0%), bơm M1 phải ngừng tạo áp và cảnh báo chạy khô
+  // Chạy mô phỏng theo thời gian thực (dt = 10s): bể ngầm vô cực ∞ luôn giữ 100%
+  const steppedRes = solveCircuit(preset.project.components, preset.project.wires, {
+    dt: 10,
+    tankLevels: { tk_sump: 100, tk_1: 75 },
+  });
+  assert.equal(steppedRes.components.tk_sump.waterLevelPct, 100, 'Bể ngầm vô cực không bao giờ tụt mực nước');
+
+  // Tăng công suất bơm M1 từ 750W lên 3000W (vẫn dưới dòng cắt CB 16A) -> vỡ ống HDPE Ø32 t=2.0mm (6.3 bar) & tụt áp hạ lưu
+  const highPowerComps = preset.project.components.map((c) =>
+    c.id === 'm1p_pump' ? { ...c, properties: { ...c.properties, ratedPower: 3000 } } : c
+  );
+  const burstRes = solveCircuit(highPowerComps, preset.project.wires);
+  assert.equal(burstRes.trippedCbIds.length, 0, 'Ở 3000W (~13.5A) CB 16A chưa nhảy để thấy rõ vỡ ống');
+  assert.ok(
+    (burstRes.components.m1p_pump.pressureBar ?? 0) > (res.components.m1p_pump.pressureBar ?? 0) * 1.7,
+    'Tăng công suất bơm lên 3000W phải tăng áp suất mạnh'
+  );
+  assert.ok(
+    (burstRes.components.m1p_pump.headM ?? 0) > 65,
+    'Cột nước đầu bơm 3000W phải > 65m'
+  );
+  assert.equal(burstRes.wires.wp1.pipeBurst, true, 'Ống HDPE Ø32 t=2.0mm (6.3 bar) phải vỡ khi bơm 3000W');
+  assert.ok(
+    burstRes.warnings.some((w) => w.code === 'pipe_overpressure' && w.wireId === 'wp1'),
+    'Phải có cảnh báo pipe_overpressure trỏ đúng ống wp1 bị vỡ'
+  );
+  assert.ok(
+    (burstRes.wires.wp1.frictionLossBar ?? 0) > 0,
+    'Phải tính tổn hao ma sát Darcy-Weisbach trên đường ống'
+  );
+
+  // Khi tắt chế độ vô cực và bể ngầm cạn (0%), bơm M1 phải ngừng tạo áp và cảnh báo chạy khô
   const emptySumpComps = preset.project.components.map((c) =>
-    c.id === 'tk_sump' ? { ...c, properties: { ...c.properties, waterLevelPct: 0 } } : c
+    c.id === 'tk_sump'
+      ? { ...c, properties: { ...c.properties, infiniteSource: false, waterLevelPct: 0 } }
+      : c
   );
   const dryRes = solveCircuit(emptySumpComps, preset.project.wires);
   assert.equal(dryRes.components.m1p_pump.pressureBar, 0, 'Bơm không được tạo áp khi bể ngầm cạn');
   assert.ok(
     dryRes.warnings.some((w) => w.code === 'pump_dry_run' && w.componentId === 'm1p_pump'),
     'Phải cảnh báo pump_dry_run khi bể nước ngầm cạn'
+  );
+
+  // Khi ngắt ống hút IN khỏi bể ngầm, bơm M1 cũng không có nước đầu ra
+  const noSuctionWires = preset.project.wires.filter((w) => w.id !== 'wp_suction');
+  const noInRes = solveCircuit(preset.project.components, noSuctionWires);
+  assert.equal(noInRes.components.m1p_pump.pressureBar, 0, 'Bơm tháo ống IN phải có áp = 0');
+  assert.equal(noInRes.components.m1p_pump.flowRateLph, 0, 'Bơm tháo ống IN phải có lưu lượng = 0');
+  assert.ok(
+    noInRes.warnings.some((w) => w.code === 'pump_dry_run' && w.componentId === 'm1p_pump'),
+    'Phải cảnh báo pump_dry_run khi tháo ống hút IN'
   );
 });
 
