@@ -112,7 +112,8 @@ export function solveAcDomain(
   graph: CircuitGraph,
   dcCoilEnergized: Record<string, boolean>,
   timerActiveIds: Record<string, boolean> = {},
-  triacGateActiveIds: Record<string, boolean> = {}
+  triacGateActiveIds: Record<string, boolean> = {},
+  floatSwitchStates: Record<string, boolean> = {}
 ): AcDomainResult {
   const empty: AcDomainResult = {
     hasAcSources: false,
@@ -331,6 +332,13 @@ export function solveAcDomain(
         }
         case 'limit_switch': {
           const act = Boolean(c.properties.closed);
+          const nCom = graph.pinToNode[getPinKey(c.id, 'com')];
+          stampR(nCom, graph.pinToNode[getPinKey(c.id, 'no')], act ? R_CONTACT_ON : R_CONTACT_OFF);
+          stampR(nCom, graph.pinToNode[getPinKey(c.id, 'nc')], act ? R_CONTACT_OFF : R_CONTACT_ON);
+          break;
+        }
+        case 'float_switch': {
+          const act = Boolean(floatSwitchStates[c.id]);
           const nCom = graph.pinToNode[getPinKey(c.id, 'com')];
           stampR(nCom, graph.pinToNode[getPinKey(c.id, 'no')], act ? R_CONTACT_ON : R_CONTACT_OFF);
           stampR(nCom, graph.pinToNode[getPinKey(c.id, 'nc')], act ? R_CONTACT_OFF : R_CONTACT_ON);

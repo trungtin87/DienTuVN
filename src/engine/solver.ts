@@ -24,7 +24,7 @@ import {
   getNtcResistance,
   SPEAKER_BAND_SPECS,
 } from './physics';
-import { solveHydraulics } from './hydraulics';
+import { evaluateFloatSwitches, solveHydraulics } from './hydraulics';
 import type {
   CircuitComponent,
   ComponentSimulationResult,
@@ -93,6 +93,8 @@ export interface SolveOptions {
   oscPhaseHighIds?: Record<string, boolean>;
   /** Current water tank fill percentages (0..100) keyed by tank component ID */
   tankLevels?: Record<string, number>;
+  /** Previous float switch contact states (COM-NO closed) for hysteresis continuity */
+  floatSwitchStates?: Record<string, boolean>;
 }
 
 /**
@@ -301,7 +303,8 @@ function solveFixedTopology(
   regOutVoltages: Record<string, number>,
   oscPhaseHighIds: Record<string, boolean>,
   timerActiveIds: Record<string, boolean>,
-  regEffectiveR: Record<string, number> = {}
+  regEffectiveR: Record<string, number> = {},
+  floatSwitchStates: Record<string, boolean> = {}
 ): SolvedTopology | null {
   const ground = graph.groundNode;
   if (graph.nodeCount <= 0 || ground < 0) {
@@ -958,6 +961,20 @@ function solveFixedTopology(
         );
         break;
       }
+      case 'float_switch': {
+        const actuated = Boolean(floatSwitchStates[comp.id]);
+        stampConductance(
+          graph.pinToNode[getPinKey(comp.id, 'com')],
+          graph.pinToNode[getPinKey(comp.id, 'no')],
+          1 / (actuated ? R_SWITCH_ON : R_SWITCH_OFF)
+        );
+        stampConductance(
+          graph.pinToNode[getPinKey(comp.id, 'com')],
+          graph.pinToNode[getPinKey(comp.id, 'nc')],
+          1 / (actuated ? R_SWITCH_OFF : R_SWITCH_ON)
+        );
+        break;
+      }
       case 'ntc': {
         const n1 = graph.pinToNode[getPinKey(comp.id, 'p1')];
         const n2 = graph.pinToNode[getPinKey(comp.id, 'p2')];
@@ -1269,6 +1286,7 @@ export function solveCircuitSinglePass(
   const regShortedIds = new Set<string>();
   const oscPhaseHighIds: Record<string, boolean> = { ...(options.oscPhaseHighIds ?? {}) };
   const timerActiveIds: Record<string, boolean> = { ...(options.timerActiveIds ?? {}) };
+  const floatSwitchStates: Record<string, boolean> = { ...(options.floatSwitchStates ?? {}) };
 
   for (const comp of components) {
     if (comp.type === 'led') {
@@ -1387,7 +1405,8 @@ export function solveCircuitSinglePass(
     regOutVoltages,
     oscPhaseHighIds,
     timerActiveIds,
-    regEffectiveR
+    regEffectiveR,
+    floatSwitchStates
   );
   if (!solved) {
     warnings.push({
@@ -1795,7 +1814,8 @@ export function solveCircuitSinglePass(
       regOutVoltages,
       oscPhaseHighIds,
       timerActiveIds,
-      regEffectiveR
+      regEffectiveR,
+      floatSwitchStates
     );
     if (!nextSolved) break;
     solved = nextSolved;
@@ -2724,6 +2744,26 @@ export function solveCircuitSinglePass(
         brightness: actuated ? 1 : 0,
         status: actuated ? 'closed' : 'open',
       };
+    } else if (comp.type === 'float_switch') {
+      const actuated = Boolean(floatSwitchStates[comp.id]);
+      const kC = getPinKey(comp.id, 'com');
+      const kNo = getPinKey(comp.id, 'no');
+      const kNc = getPinKey(comp.id, 'nc');
+      const vC = pinVoltages[kC] ?? 0;
+      const vNo = pinVoltages[kNo] ?? 0;
+      const vNc = pinVoltages[kNc] ?? 0;
+      const iActive = actuated ? (vC - vNo) / R_SWITCH_ON : (vC - vNc) / R_SWITCH_ON;
+      addInjection(kC, -iActive);
+      addInjection(actuated ? kNo : kNc, iActive);
+      componentResults[comp.id] = {
+        id: comp.id,
+        pinVoltages: { com: vC, no: vNo, nc: vNc },
+        current: Math.abs(iActive),
+        voltageDrop: Math.abs(actuated ? vC - vNo : vC - vNc),
+        power: 0,
+        brightness: actuated ? 1 : 0,
+        status: actuated ? 'closed' : 'open',
+      };
     } else if (comp.type === 'ntc') {
       const k1 = getPinKey(comp.id, 'p1');
       const k2 = getPinKey(comp.id, 'p2');
@@ -3084,7 +3124,8 @@ export function solveCircuitSinglePass(
     graph,
     dcCoilEnergized,
     timerActiveIds,
-    triacGateStates
+    triacGateStates,
+    floatSwitchStates
   );
   let totalAcCurrent = 0;
 
@@ -3506,6 +3547,17 @@ export function solveCircuit(
     components.some((c) => c.type === 'bridge_rectifier') &&
     components.some((c) => c.type === 'ac_source_1p' || c.type === 'ac_source_3p');
 
+  // Đánh giá trạng thái tiếp điểm phao điện trước khi giải mạch điện (có độ trễ hysteresis)
+  const preFloatEval = evaluateFloatSwitches(
+    components,
+    options.tankLevels ?? {},
+    options.floatSwitchStates ?? {}
+  );
+  const effectiveOptions: SolveOptions = {
+    ...options,
+    floatSwitchStates: preFloatEval.states,
+  };
+
   let bridgeAcVoltages: Record<string, number> = {};
   if (hasBridgeAc) {
     const preGraph = buildCircuitGraph(components, wires, options.junctions ?? []);
@@ -3515,34 +3567,51 @@ export function solveCircuit(
       preGraph,
       {},
       options.timerActiveIds ?? {},
-      {}
+      {},
+      preFloatEval.states
     );
     bridgeAcVoltages = { ...preAc.bridgeAcVoltages };
   }
 
-  if (!hasOpticalPair && !hasWirelessPair) {
-    const single = solveCircuitSinglePass(components, wires, options, {
-      ldrAddedLight: {},
-      rxStates: {},
-      bridgeAcVoltages,
-    });
+  const finalizeHydraulicsAndFloats = (target: SimulationResult): SimulationResult => {
     const hyd = solveHydraulics(
       components,
       wires,
-      single.components,
-      single.wires,
+      target.components,
+      target.wires,
       options.tankLevels ?? {},
       options.dt ?? 0
     );
     if (hyd.warnings.length > 0) {
-      single.warnings = [...single.warnings, ...hyd.warnings];
+      target.warnings = [...target.warnings, ...hyd.warnings];
     }
-    return single;
+    const postFloatEval = evaluateFloatSwitches(components, hyd.tankLevels, preFloatEval.states);
+    for (const c of components) {
+      if (c.type !== 'float_switch') continue;
+      const r = target.components[c.id];
+      if (r) {
+        r.waterLevelPct = postFloatEval.levels[c.id];
+        r.status = preFloatEval.states[c.id] ? 'closed' : 'open';
+        r.brightness = preFloatEval.states[c.id] ? 1 : 0;
+      }
+    }
+    target.nextTankLevels = hyd.tankLevels;
+    target.nextFloatSwitchStates = postFloatEval.states;
+    return target;
+  };
+
+  if (!hasOpticalPair && !hasWirelessPair) {
+    const single = solveCircuitSinglePass(components, wires, effectiveOptions, {
+      ldrAddedLight: {},
+      rxStates: {},
+      bridgeAcVoltages,
+    });
+    return finalizeHydraulicsAndFloats(single);
   }
 
   let ldrAddedLight: Record<string, number> = {};
   let rxStates: Record<string, WirelessRxState> = {};
-  let result = solveCircuitSinglePass(components, wires, options, {
+  let result = solveCircuitSinglePass(components, wires, effectiveOptions, {
     ldrAddedLight,
     rxStates,
     bridgeAcVoltages,
@@ -3598,18 +3667,9 @@ export function solveCircuit(
     });
   }
 
-  const hyd = solveHydraulics(
-    components,
-    wires,
-    result.components,
-    result.wires,
-    options.tankLevels ?? {},
-    options.dt ?? 0
-  );
-  return {
+  return finalizeHydraulicsAndFloats({
     ...result,
-    warnings: hyd.warnings.length > 0 ? [...result.warnings, ...hyd.warnings] : result.warnings,
     opticalLinks,
     wirelessLinks,
-  };
+  });
 }

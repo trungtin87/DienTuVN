@@ -26,6 +26,7 @@ import { useCircuitStore } from '../../store/useCircuitStore';
 import { extractCircuitFromPngFile } from '../../utils/pngQrCodec';
 import { parseProjectJson } from '../../utils/storage';
 import { ExportModal } from './ExportModal';
+import { PresetThumbnail } from './PresetThumbnail';
 import { PWAInstallButton } from './PWAControls';
 
 interface TopToolbarProps {
@@ -85,7 +86,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       if (isPng) {
         const { project, source } = await extractCircuitFromPngFile(file);
         if (!project) {
-          showToast('Ảnh PNG này không chứa dữ liệu mạch hoặc mã QR Mạch Ký hợp lệ.', 'error');
+          showToast('Ảnh PNG này không chứa dữ liệu mạch hoặc mã QR DIENTUVN hợp lệ.', 'error');
           return;
         }
         loadProject(project);
@@ -129,9 +130,16 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     <header className="relative z-30 flex h-12 md:h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-4 dark:border-slate-800 dark:bg-slate-900">
       {/* Zone 1: Brand + editable project name */}
       <div className="flex min-w-0 items-center gap-2">
-        <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
-          Mạch Ký
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <img
+            src={`${import.meta.env.BASE_URL}assets/aistudio/Gemini_Generated_Image_abf166565356c5cc_ae75cb0a.png`}
+            alt="Logo DIENTUVN"
+            className="h-7 w-7 sm:h-8 sm:w-8 rounded-full object-cover ring-1 ring-amber-400/50 shadow-sm shrink-0"
+          />
+          <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
+            DIENTUVN
+          </span>
+        </div>
         <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
           /
         </span>
@@ -286,26 +294,40 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 onClick={() => setShowPresets(false)}
                 aria-hidden="true"
               />
-              <div className="studio-scroll absolute right-0 top-full z-50 mt-1.5 max-h-[70vh] w-72 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-slate-700 dark:bg-slate-900">
-                {CIRCUIT_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => {
-                      loadProject(preset.project);
-                      setShowPresets(false);
-                      showToast(`Đã tải mẫu "${preset.name}".`, 'success');
-                    }}
-                    className="w-full rounded-lg px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                  >
-                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      {preset.name}
-                    </p>
-                    <p className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                      {preset.description}
-                    </p>
-                  </button>
-                ))}
+              <div className="studio-scroll absolute right-0 top-full z-50 mt-1.5 max-h-[75vh] w-[520px] max-w-[92vw] overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                <div className="mb-1.5 flex items-center justify-between px-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Mạch mẫu ({CIRCUIT_PRESETS.length})
+                  </p>
+                  <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                    Nhấn để nạp sơ đồ
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {CIRCUIT_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        loadProject(preset.project);
+                        setShowPresets(false);
+                        showToast(`Đã tải mẫu "${preset.name}".`, 'success');
+                      }}
+                      className="group flex flex-col overflow-hidden rounded-lg border border-slate-200/80 bg-white p-1.5 text-left transition-colors hover:border-sky-400 hover:bg-sky-50/40 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-sky-500/70 dark:hover:bg-slate-800/80 cursor-pointer"
+                    >
+                      <PresetThumbnail
+                        project={preset.project}
+                        className="h-24 w-full transition-transform group-hover:scale-[1.01]"
+                      />
+                      <p className="mt-1.5 line-clamp-2 px-0.5 text-xs font-semibold leading-snug text-slate-900 dark:text-slate-100">
+                        {preset.name}
+                      </p>
+                      <p className="mt-0.5 line-clamp-2 px-0.5 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                        {preset.description}
+                      </p>
+                    </button>
+                  ))}
+                </div>
               </div>
             </>
           )}
@@ -530,7 +552,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                     )}
                   </button>
                   {showMenuPresets && (
-                    <div className="mt-0.5 max-h-52 space-y-0.5 overflow-y-auto pl-2 pr-1">
+                    <div className="mt-0.5 max-h-64 space-y-1 overflow-y-auto pl-1 pr-1">
                       {CIRCUIT_PRESETS.map((preset) => (
                         <button
                           key={preset.id}
@@ -541,14 +563,17 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                             setShowMenuPresets(false);
                             showToast(`Đã tải mẫu "${preset.name}".`, 'success');
                           }}
-                          className="w-full rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-lg p-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                         >
-                          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                            {preset.name}
-                          </p>
-                          <p className="text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                            {preset.description}
-                          </p>
+                          <PresetThumbnail
+                            project={preset.project}
+                            className="h-11 w-14 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="line-clamp-2 text-[11px] font-semibold leading-snug text-slate-900 dark:text-slate-100">
+                              {preset.name}
+                            </p>
+                          </div>
                         </button>
                       ))}
                     </div>

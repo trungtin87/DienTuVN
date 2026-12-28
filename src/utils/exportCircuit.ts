@@ -707,7 +707,7 @@ export async function renderExportCanvasBundle(
         ctx.fillText(`${partCount} linh kiện · ${project.wires.length} đoạn dây`, 18, footerTop + 66);
         ctx.fillStyle = isDark ? '#64748b' : '#64748b';
         ctx.font = '10.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-        ctx.fillText('Mạch Ký · Quét mã QR bên phải để mở lại mạch', 18, footerTop + 88);
+        ctx.fillText('DIENTUVN · Quét mã QR bên phải để mở lại mạch', 18, footerTop + 88);
         ctx.restore();
 
         // Khung mã QR gọn gàng ở góc dưới phải của dải lề riêng

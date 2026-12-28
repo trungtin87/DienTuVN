@@ -5,6 +5,8 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+const ROOT_DIR = import.meta.dirname;
+
 export default defineConfig(() => {
   const rawBase = process.env.VITE_BASE_PATH || '/';
   const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
@@ -15,13 +17,21 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: [
+          'favicon.png',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'assets/aistudio/Gemini_Generated_Image_abf166565356c5cc_ae75cb0a.png',
+        ],
         manifest: {
           id: base,
           lang: 'vi',
-          name: 'Mạch Ký — Mô phỏng mạch điện DC',
-          short_name: 'Mạch Ký',
-          description: 'Ứng dụng web PWA học tập và mô phỏng mạch điện DC cơ bản chạy hoàn toàn trên trình duyệt.',
+          name: 'DIENTUVN — Mô phỏng mạch điện & thủy lực',
+          short_name: 'DIENTUVN',
+          description:
+            'Ứng dụng web PWA học tập và mô phỏng mạch điện DC/AC, PLC và hệ thống bơm cấp thoát nước chạy hoàn toàn trên trình duyệt.',
           theme_color: '#0f172a',
           background_color: '#f8fafc',
           display: 'standalone',
@@ -49,7 +59,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
             {
@@ -98,8 +108,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(ROOT_DIR, 'dist');
+          const srcAssets = path.resolve(ROOT_DIR, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -107,6 +117,21 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      rolldownOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/blockly')) {
+              return 'vendor-blockly';
+            }
+            if (id.includes('node_modules/react') || id.includes('node_modules/zustand')) {
+              return 'vendor-react';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
@@ -115,7 +140,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(ROOT_DIR, '.'),
       },
     },
     server: {

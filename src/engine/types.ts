@@ -103,6 +103,7 @@ export type ComponentType =
   | 'underground_tank'
   | 'solenoid_valve'
   | 'sprinkler_valve'
+  | 'float_switch'
   // Grounding & Industrial PLC
   | 'ground_pe'
   | 'plc_unit';
@@ -266,6 +267,14 @@ export interface CircuitComponentProperties {
   valveOpenPct?: number;
   /** Rated maximum pressure in bar for valve / tank / head */
   maxPressureBar?: number;
+  /** Float switch operating mode: 'fill' (chống tràn, đóng khi cạn) or 'drain' (chống cạn, đóng khi có nước) */
+  floatMode?: 'fill' | 'drain';
+  /** Target water tank / underground tank component ID monitored by float_switch */
+  targetTankId?: string;
+  /** Float switch lower hysteresis threshold (0..95%) */
+  floatLowPct?: number;
+  /** Float switch upper hysteresis threshold (5..100%) */
+  floatHighPct?: number;
   /** Earth grounding resistance in Ohms for ground_pe (0.5..100) */
   groundResistanceOhm?: number;
   /** Grounding terminal type: protective earth PE, signal GND, or PEN */
@@ -618,6 +627,8 @@ export interface WireSimulationResult {
   frictionLossBar?: number;
   /** For pipes: true when pressure exceeds rated max pressure */
   pipeBurst?: boolean;
+  /** For pipes: true when physical water flow runs from `to` endpoint back toward `from` */
+  reverseFlow?: boolean;
 }
 
 export interface SimulationWarning {
@@ -658,6 +669,10 @@ export interface SimulationResult {
   nodeCount: number;
   /** Next capacitor voltages for transient simulation continuity */
   nextCapacitorVoltages: Record<string, number>;
+  /** Next water tank levels (%) for hydraulic simulation continuity */
+  nextTankLevels?: Record<string, number>;
+  /** Next float switch contact states (COM-NO closed) for hysteresis continuity */
+  nextFloatSwitchStates?: Record<string, boolean>;
   /** CB / RCCB IDs that auto-tripped this step due to short circuit / overload / leakage */
   trippedCbIds: string[];
   /** Fuse IDs that exceeded rated current and blew open */

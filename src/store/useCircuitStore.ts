@@ -17,7 +17,6 @@ import {
   isFluidPin,
   isTankComponent,
   PIPE_MATERIAL_SPECS,
-  solveHydraulics,
 } from '../engine/hydraulics';
 import {
   DEFAULT_PLC_START_STOP_STATE,
@@ -88,6 +87,7 @@ let overloadHeat: Record<string, number> = {};
 let componentTemps: Record<string, number> = {};
 let wireTemps: Record<string, number> = {};
 let tankLevels: Record<string, number> = {};
+let floatSwitchStates: Record<string, boolean> = {};
 let simTimeSec = 0;
 
 export function isProgrammableChip(component: CircuitComponent): boolean {
@@ -132,6 +132,7 @@ function resetTransientRuntime(
   componentTemps = {};
   wireTemps = {};
   tankLevels = {};
+  floatSwitchStates = {};
   simTimeSec = 0;
   for (const c of components) {
     if (c.type === 'capacitor') {
@@ -343,13 +344,17 @@ function computeInstantSim(
 ): SimulationResult | null {
   if (!isSimulating) return null;
   const result = solveCircuit(components, wires, {
-    dt: DEFAULT_TRANSIENT_DT,
+    dt: 0,
     transient: { capacitorVoltages, mcuStates: getMcuStatesSnapshot() },
     junctions,
     timerActiveIds,
     oscPhaseHighIds: getOscPhaseHighSnapshot(components),
+    tankLevels,
+    floatSwitchStates,
   });
   capacitorVoltages = { ...result.nextCapacitorVoltages };
+  if (result.nextTankLevels) tankLevels = { ...result.nextTankLevels };
+  if (result.nextFloatSwitchStates) floatSwitchStates = { ...result.nextFloatSwitchStates };
   return result;
 }
 
@@ -788,6 +793,11 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const components = state.components.map((c) =>
       c.id === id ? { ...c, properties: { ...c.properties, ...patch } } : c
     );
+    if (patch.infiniteSource === true) {
+      tankLevels[id] = 100;
+    } else if (typeof patch.waterLevelPct === 'number') {
+      tankLevels[id] = Math.max(0, Math.min(100, patch.waterLevelPct));
+    }
     set({
       components,
       simulationResult: computeInstantSim(state.isSimulating, components, state.wires, state.junctions),
@@ -1520,6 +1530,8 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       junctions,
       timerActiveIds,
       oscPhaseHighIds: getOscPhaseHighSnapshot(nextComponents),
+      tankLevels,
+      floatSwitchStates,
     });
     let alertToast: string | null = null;
     let stateMutated = false;
@@ -1542,14 +1554,18 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     }
     if (stateMutated) {
       result = solveCircuit(nextComponents, wires, {
-        dt: DEFAULT_TRANSIENT_DT,
+        dt: 0,
         transient: { capacitorVoltages, mcuStates },
         junctions,
         timerActiveIds,
         oscPhaseHighIds: getOscPhaseHighSnapshot(nextComponents),
+        tankLevels: result.nextTankLevels ?? tankLevels,
+        floatSwitchStates: result.nextFloatSwitchStates ?? floatSwitchStates,
       });
     }
     capacitorVoltages = { ...result.nextCapacitorVoltages };
+    if (result.nextTankLevels) tankLevels = { ...result.nextTankLevels };
+    if (result.nextFloatSwitchStates) floatSwitchStates = { ...result.nextFloatSwitchStates };
     set({
       components: nextComponents,
       isSimulating: true,
@@ -1571,6 +1587,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     componentTemps = {};
     wireTemps = {};
     tankLevels = {};
+    floatSwitchStates = {};
     simTimeSec = 0;
     set({
       isSimulating: false,
@@ -1604,7 +1621,9 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const hasOverheatedWire = simulationResult
       ? Object.values(simulationResult.wires).some((w) => w.thermalState === 'overheated')
       : false;
-    const hasWaterTank = components.some((c) => isTankComponent(c.type));
+    const hasWaterTank = components.some(
+      (c) => isTankComponent(c.type) || c.type === 'float_switch'
+    );
 
     const oscChanged =
       has555 && Object.keys(nextOsc).some((id) => Boolean(prevOsc[id]) !== Boolean(nextOsc[id]));
@@ -1795,7 +1814,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       }
     }
 
-    if (!hasCaps && !mcuChanged && !thermalChanged && !dynamicChanged) return;
+    if (!hasCaps && !mcuChanged && !thermalChanged && !dynamicChanged && !hasWaterTank) return;
 
     const mcuStates = getMcuStatesSnapshot();
     let result = solveCircuit(nextComponents, nextWires, {
@@ -1805,6 +1824,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       timerActiveIds,
       oscPhaseHighIds: nextOsc,
       tankLevels,
+      floatSwitchStates,
     });
     let trippedToast: string | null = null;
     let postChanged = false;
@@ -1826,14 +1846,18 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     }
     if (postChanged) {
       result = solveCircuit(nextComponents, nextWires, {
-        dt,
+        dt: 0,
         transient: { capacitorVoltages, mcuStates },
         junctions,
         timerActiveIds,
         oscPhaseHighIds: nextOsc,
+        tankLevels: result.nextTankLevels ?? tankLevels,
+        floatSwitchStates: result.nextFloatSwitchStates ?? floatSwitchStates,
       });
     }
     capacitorVoltages = { ...result.nextCapacitorVoltages };
+    if (result.nextTankLevels) tankLevels = { ...result.nextTankLevels };
+    if (result.nextFloatSwitchStates) floatSwitchStates = { ...result.nextFloatSwitchStates };
     // Giữ giá trị nhiệt độ tích phân mượt qua từng tick mô phỏng động
     for (const c of nextComponents) {
       const r = result.components[c.id];
@@ -1846,17 +1870,6 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       if (wr && wireTemps[w.id] !== undefined) {
         result.wires[w.id] = { ...wr, temperatureC: wireTemps[w.id] };
       }
-    }
-    if (nextComponents.some((c) => isTankComponent(c.type))) {
-      const hydTick = solveHydraulics(
-        nextComponents,
-        nextWires,
-        result.components,
-        result.wires,
-        tankLevels,
-        dt
-      );
-      tankLevels = hydTick.tankLevels;
     }
     if (thermalChanged) {
       persist(projectName, nextComponents, nextWires, blocklyState, junctions);
@@ -1891,12 +1904,21 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     const mcuStates = getMcuStatesSnapshot();
     const nextSim = state.isSimulating
       ? solveCircuit(nextComponents, project.wires, {
-          dt: DEFAULT_TRANSIENT_DT,
+          dt: 0,
           transient: { capacitorVoltages, mcuStates },
           junctions: nextJunctions,
+          tankLevels: {},
+          floatSwitchStates: {},
         })
       : null;
-    if (nextSim) capacitorVoltages = { ...nextSim.nextCapacitorVoltages };
+    if (nextSim) {
+      capacitorVoltages = { ...nextSim.nextCapacitorVoltages };
+      tankLevels = { ...(nextSim.nextTankLevels ?? {}) };
+      floatSwitchStates = { ...(nextSim.nextFloatSwitchStates ?? {}) };
+    } else {
+      tankLevels = {};
+      floatSwitchStates = {};
+    }
     set({
       projectName: project.project_name,
       components: nextComponents,

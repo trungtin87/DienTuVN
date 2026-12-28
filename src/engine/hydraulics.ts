@@ -223,6 +223,88 @@ export interface HydraulicSolveResult {
   warnings: SimulationWarning[];
 }
 
+export interface FloatSwitchEvalResult {
+  /** True when COM-NO contact is closed */
+  states: Record<string, boolean>;
+  /** Monitored water level (%) per float switch */
+  levels: Record<string, number>;
+  /** Resolved tank ID per float switch (if any) */
+  linkedTanks: Record<string, string>;
+}
+
+/**
+ * Đánh giá trạng thái tiếp điểm có độ trễ (hysteresis) cho các phao điện (`float_switch`):
+ * - Chế độ 'fill' (chống tràn / bơm cấp lên bồn cao):
+ *   đóng COM-NO khi mức <= ngưỡng thấp (bật bơm), ngắt khi mức >= ngưỡng cao (dừng bơm).
+ * - Chế độ 'drain' (chống cạn / bảo vệ bơm hút từ bể):
+ *   đóng COM-NO khi mức >= ngưỡng cao (cho phép bơm), ngắt khi mức <= ngưỡng thấp (chặn chạy khô).
+ */
+export function evaluateFloatSwitches(
+  components: CircuitComponent[],
+  tankLevels: Record<string, number> = {},
+  prevStates: Record<string, boolean> = {}
+): FloatSwitchEvalResult {
+  const states: Record<string, boolean> = {};
+  const levels: Record<string, number> = {};
+  const linkedTanks: Record<string, string> = {};
+
+  const tanks = components.filter((c) => isTankComponent(c.type));
+  const tanksById = new Map<string, CircuitComponent>();
+  for (const t of tanks) tanksById.set(t.id, t);
+
+  for (const comp of components) {
+    if (comp.type !== 'float_switch') continue;
+    const mode = comp.properties.floatMode === 'drain' ? 'drain' : 'fill';
+    const low = Math.max(0, Math.min(95, comp.properties.floatLowPct ?? 30));
+    const high = Math.max(low + 2, Math.min(100, comp.properties.floatHighPct ?? 90));
+
+    let target: CircuitComponent | undefined;
+    if (comp.properties.targetTankId && tanksById.has(comp.properties.targetTankId)) {
+      target = tanksById.get(comp.properties.targetTankId);
+    } else if (tanks.length > 0) {
+      const preferredType = mode === 'drain' ? 'underground_tank' : 'water_tank';
+      const preferred = tanks.filter((t) => t.type === preferredType);
+      const pool = preferred.length > 0 ? preferred : tanks;
+      let bestDist = Infinity;
+      for (const candidate of pool) {
+        const d = Math.hypot(candidate.x - comp.x, candidate.y - comp.y);
+        if (d < bestDist) {
+          bestDist = d;
+          target = candidate;
+        }
+      }
+    }
+
+    let level: number;
+    if (target) {
+      linkedTanks[comp.id] = target.id;
+      const defaultLv = target.type === 'underground_tank' ? 100 : 70;
+      level = isInfiniteUndergroundTank(target)
+        ? 100
+        : (tankLevels[target.id] ?? target.properties.waterLevelPct ?? defaultLv);
+    } else {
+      level = comp.properties.waterLevelPct ?? 50;
+    }
+    level = Math.max(0, Math.min(100, level));
+    levels[comp.id] = Math.round(level * 10) / 10;
+
+    const prev = prevStates[comp.id];
+    let closed: boolean;
+    if (mode === 'fill') {
+      if (level <= low) closed = true;
+      else if (level >= high) closed = false;
+      else closed = prev ?? level < high;
+    } else {
+      if (level >= high) closed = true;
+      else if (level <= low) closed = false;
+      else closed = prev ?? level > low;
+    }
+    states[comp.id] = closed;
+  }
+
+  return { states, levels, linkedTanks };
+}
+
 /**
  * Bộ giải mạng thủy lực (bồn nước trên cao, bể nước ngầm vô cực, đầu bơm, đường ống, van điện từ, van cơ péc tưới).
  * Chạy tách biệt hoàn toàn sau bộ giải mạch điện MNA để không ảnh hưởng sai số điện.
@@ -343,39 +425,47 @@ export function solveHydraulics(
     }
   }
 
-  // Kiểm tra cổng hút IN (p_in) của bơm: BẮT BUỘC phải nối tới bồn/bể nước có nước (> 0.5%) hoặc bể ngầm vô cực
-  const pumpSuctionTank = new Map<string, string>();
+  // 3. Kiểm tra cổng hút IN (p_in) của bơm: BẮT BUỘC phải nối tới bồn/bể nước có nước (> 0.5%) hoặc bể ngầm vô cực
+  // Đồng thời lưu lại cây đường đi để truy ngược lưu lượng và chiều dòng chảy trên mọi ống hút.
+  interface SuctionTrace {
+    tankId: string;
+    tankKey: string;
+    parent: Map<string, { prevKey: string; pipe?: Wire; valveId?: string }>;
+  }
+  const pumpSuctionTrace = new Map<string, SuctionTrace>();
   const dryRunPumps = new Set<string>();
   for (const mId of [...motorPumpPressure.keys()]) {
     const inKey = `${mId}:p_in`;
     const inNeighbors = adj.get(inKey);
-    let foundTankId: string | null = null;
+    let foundTrace: SuctionTrace | null = null;
     if (inNeighbors && inNeighbors.length > 0) {
       const visited = new Set<string>([inKey]);
+      const parent = new Map<string, { prevKey: string; pipe?: Wire; valveId?: string }>();
       const bfs = [inKey];
       let bi = 0;
-      while (bi < bfs.length && bi < 200) {
+      while (bi < bfs.length && bi < 250) {
         const k = bfs[bi++];
         for (const edge of adj.get(k) ?? []) {
           const nk = edge.toKey;
           if (visited.has(nk)) continue;
           visited.add(nk);
+          parent.set(nk, { prevKey: k, pipe: edge.pipe, valveId: edge.comp?.id });
           const [cid] = nk.split(':');
           const c = compsById.get(cid);
           if (c && isTankComponent(c.type)) {
             if (isInfiniteUndergroundTank(c) || (nextTankLevels[cid] ?? c.properties.waterLevelPct ?? 0) > 0.5) {
-              foundTankId = cid;
+              foundTrace = { tankId: cid, tankKey: nk, parent };
               break;
             }
             continue;
           }
           bfs.push(nk);
         }
-        if (foundTankId) break;
+        if (foundTrace) break;
       }
     }
-    if (foundTankId) {
-      pumpSuctionTank.set(mId, foundTankId);
+    if (foundTrace) {
+      pumpSuctionTrace.set(mId, foundTrace);
     } else {
       dryRunPumps.add(mId);
       motorPumpPressure.delete(mId);
@@ -390,10 +480,11 @@ export function solveHydraulics(
     }
   }
 
-  // 3. Lan truyền áp suất có xét tổn hao ma sát Darcy-Weisbach và sụt áp mạnh (~80%) sau đoạn ống bị vỡ
+  // 4. Lan truyền áp suất có xét tổn hao ma sát Darcy-Weisbach và sụt áp mạnh (~80%) sau đoạn ống bị vỡ
   const runPressurePropagation = (burstPipeIds: Set<string>) => {
     const pressureAtNode = new Map<string, number>();
     const sourceAtNode = new Map<string, { type: 'pump' | 'tank'; id: string }>();
+    const parentAtNode = new Map<string, { prevKey: string; pipe?: Wire; valveId?: string }>();
     const queue: string[] = [];
 
     for (const [mId, pBar] of motorPumpPressure.entries()) {
@@ -440,12 +531,17 @@ export function solveHydraulics(
         if (nextP > (pressureAtNode.get(edge.toKey) ?? 0) + 0.005) {
           pressureAtNode.set(edge.toKey, nextP);
           if (curSrc) sourceAtNode.set(edge.toKey, curSrc);
+          parentAtNode.set(edge.toKey, {
+            prevKey: curKey,
+            pipe,
+            valveId: edge.comp?.id,
+          });
           queue.push(edge.toKey);
         }
       }
     }
 
-    return { pressureAtNode, sourceAtNode };
+    return { pressureAtNode, sourceAtNode, parentAtNode };
   };
 
   // Lượt 1: xác định áp suất gốc để phát hiện các ống quá áp bị vỡ
@@ -471,28 +567,92 @@ export function solveHydraulics(
   }
 
   // Lượt 2: tính lại áp suất hạ lưu thực tế sau khi các đoạn ống vỡ bị mất áp
-  const { pressureAtNode, sourceAtNode } =
+  const { pressureAtNode, sourceAtNode, parentAtNode } =
     burstPipeIds.size > 0 ? runPressurePropagation(burstPipeIds) : preBurst;
 
-  // 4. Tính lưu lượng phun péc tưới & tổng lưu lượng cấp vào/ra bồn
+  // 5. Tính lưu lượng có hướng trên từng đường ống (từ nguồn -> đích) và tổng lưu lượng vào/ra bồn
   const tankOutflowLph = new Map<string, number>();
   const tankInflowLph = new Map<string, number>();
-  const activeFlowByPipe = new Map<string, number>();
+  const signedFlowByPipe = new Map<string, number>();
+  const absFlowByPipe = new Map<string, number>();
+  const valveFlowLph = new Map<string, number>();
 
-  for (const [mId, srcTankId] of pumpSuctionTank.entries()) {
+  const addDirectedPipeFlow = (pipe: Wire, flowLph: number, fromKey: string, toKey: string) => {
+    if (flowLph <= 0) return;
+    const pipeFromKey = `${pipe.from.componentId}:${pipe.from.pin}`;
+    const pipeToKey = `${pipe.to.componentId}:${pipe.to.pin}`;
+    let sign = 1;
+    if (fromKey === pipeFromKey && toKey === pipeToKey) sign = 1;
+    else if (fromKey === pipeToKey && toKey === pipeFromKey) sign = -1;
+    signedFlowByPipe.set(pipe.id, (signedFlowByPipe.get(pipe.id) ?? 0) + sign * flowLph);
+    absFlowByPipe.set(pipe.id, (absFlowByPipe.get(pipe.id) ?? 0) + flowLph);
+  };
+
+  // Truy ngược đường dẫn từ nút hạ lưu (endKey) về nguồn theo parentAtNode
+  const traceDischargePath = (endKey: string, flowLph: number) => {
+    if (flowLph <= 0) return;
+    const visited = new Set<string>();
+    let curKey = endKey;
+    let steps = 0;
+    while (steps < 250) {
+      if (visited.has(curKey)) break;
+      visited.add(curKey);
+      const step = parentAtNode.get(curKey);
+      if (!step) break;
+      if (step.pipe) {
+        addDirectedPipeFlow(step.pipe, flowLph, step.prevKey, curKey);
+      }
+      if (step.valveId) {
+        valveFlowLph.set(step.valveId, (valveFlowLph.get(step.valveId) ?? 0) + flowLph);
+      }
+      curKey = step.prevKey;
+      steps++;
+    }
+  };
+
+  // Kiểm tra có đoạn ống vỡ nào thực sự nằm trên đường cấp tới nút endKey hay không
+  const pathHasBurstPipe = (endKey: string): boolean => {
+    if (burstPipeIds.size === 0) return false;
+    const visited = new Set<string>();
+    let curKey = endKey;
+    let steps = 0;
+    while (steps < 250) {
+      if (visited.has(curKey)) break;
+      visited.add(curKey);
+      const step = parentAtNode.get(curKey) ?? preBurst.parentAtNode.get(curKey);
+      if (!step) break;
+      if (step.pipe && burstPipeIds.has(step.pipe.id)) return true;
+      curKey = step.prevKey;
+      steps++;
+    }
+    return false;
+  };
+
+  // Truy lưu lượng đường hút (bể -> bơm:p_in) theo đúng chiều vật lý
+  for (const [mId, trace] of pumpSuctionTrace.entries()) {
     const pFlow = motorPumpFlow.get(mId) ?? 0;
     if (pFlow > 0) {
-      const srcTank = compsById.get(srcTankId);
+      const srcTank = compsById.get(trace.tankId);
       if (srcTank && !isInfiniteUndergroundTank(srcTank)) {
-        tankOutflowLph.set(srcTankId, (tankOutflowLph.get(srcTankId) ?? 0) + pFlow);
+        tankOutflowLph.set(trace.tankId, (tankOutflowLph.get(trace.tankId) ?? 0) + pFlow);
       }
-      for (const p of pipes) {
-        if (
-          (p.from.componentId === mId && p.from.pin === 'p_in') ||
-          (p.to.componentId === mId && p.to.pin === 'p_in')
-        ) {
-          activeFlowByPipe.set(p.id, (activeFlowByPipe.get(p.id) ?? 0) + pFlow);
+      // Đi ngược từ tankKey về mId:p_in; prevKey nằm gần bơm hơn -> dòng chảy đi từ curKey -> prevKey
+      const visited = new Set<string>();
+      let curKey = trace.tankKey;
+      let steps = 0;
+      while (steps < 250) {
+        if (visited.has(curKey)) break;
+        visited.add(curKey);
+        const step = trace.parent.get(curKey);
+        if (!step) break;
+        if (step.pipe) {
+          addDirectedPipeFlow(step.pipe, pFlow, curKey, step.prevKey);
         }
+        if (step.valveId) {
+          valveFlowLph.set(step.valveId, (valveFlowLph.get(step.valveId) ?? 0) + pFlow);
+        }
+        curKey = step.prevKey;
+        steps++;
       }
     }
   }
@@ -534,33 +694,7 @@ export function solveHydraulics(
         tankOutflowLph.set(src.id, (tankOutflowLph.get(src.id) ?? 0) + flowLph);
       }
       if (flowLph > 0) {
-        for (const p of pipes) {
-          if (
-            (p.from.componentId === comp.id && p.from.pin === 'in') ||
-            (p.to.componentId === comp.id && p.to.pin === 'in')
-          ) {
-            activeFlowByPipe.set(p.id, (activeFlowByPipe.get(p.id) ?? 0) + flowLph);
-          }
-        }
-      }
-    }
-
-    if (comp.type === 'solenoid_valve') {
-      const inP = pressureAtNode.get(`${comp.id}:in`) ?? 0;
-      const outP = pressureAtNode.get(`${comp.id}:out`) ?? 0;
-      const maxP = Math.max(inP, outP);
-      const ratedP = comp.properties.maxPressureBar ?? 10;
-      res.pressureBar = Math.round(maxP * 100) / 100;
-      if (res.valveOpen && maxP > 0.05) {
-        const orifice = comp.properties.valveOrificeMm ?? 15;
-        res.flowRateLph = computeNozzleFlowLph(orifice, maxP, 100, 1);
-      }
-      if (maxP > ratedP) {
-        warnings.push({
-          componentId: comp.id,
-          code: 'pipe_overpressure',
-          message: `Van điện từ "${comp.properties.label ?? comp.id}" quá áp (${maxP.toFixed(1)} / ${ratedP.toFixed(1)} bar) — nguy cơ rò rỉ gioăng!`,
-        });
+        traceDischargePath(inKey, flowLph);
       }
     }
 
@@ -570,19 +704,49 @@ export function solveHydraulics(
       const inP = pressureAtNode.get(inKey) ?? 0;
       if (src?.type === 'pump' && inP > 0.1) {
         const pumpFlow = motorPumpFlow.get(src.id) ?? 0;
-        // Nếu ống cấp bị vỡ trước bồn, chỉ còn ~25% lưu lượng tới được bồn
-        const hasBurstUpstream = [...burstPipeIds].some(
-          (id) => preBurst.sourceAtNode.get(`${id}`)?.id === src.id || burstPipeIds.size > 0
-        );
-        tankInflowLph.set(
-          comp.id,
-          (tankInflowLph.get(comp.id) ?? 0) + (hasBurstUpstream ? pumpFlow * 0.25 : pumpFlow)
-        );
+        // Chỉ giảm lưu lượng khi thực sự có ống vỡ nằm trên đường cấp từ bơm tới bồn này
+        const hasBurstUpstream = pathHasBurstPipe(inKey);
+        const deliveredFlow = hasBurstUpstream ? pumpFlow * 0.25 : pumpFlow;
+        tankInflowLph.set(comp.id, (tankInflowLph.get(comp.id) ?? 0) + deliveredFlow);
+        traceDischargePath(inKey, deliveredFlow);
       }
     }
   }
 
-  // 5. Cập nhật trạng thái đường ống (áp suất, sụt áp ma sát, vận tốc, cảnh báo vỡ ống)
+  // Các đoạn ống vỡ luôn có dòng nước phun thoát ra phía sau vết nứt dù hạ lưu chưa nối tải
+  for (const pipe of pipes) {
+    if (burstPipeIds.has(pipe.id) && (absFlowByPipe.get(pipe.id) ?? 0) <= 0) {
+      const aKey = `${pipe.from.componentId}:${pipe.from.pin}`;
+      const bKey = `${pipe.to.componentId}:${pipe.to.pin}`;
+      const pA = preBurst.pressureAtNode.get(aKey) ?? 0;
+      const pB = preBurst.pressureAtNode.get(bKey) ?? 0;
+      const src = preBurst.sourceAtNode.get(pA >= pB ? aKey : bKey);
+      const leakFlow = src?.type === 'pump' ? (motorPumpFlow.get(src.id) ?? 600) : 600;
+      addDirectedPipeFlow(pipe, leakFlow, pA >= pB ? aKey : bKey, pA >= pB ? bKey : aKey);
+    }
+  }
+
+  // Cập nhật áp suất và lưu lượng thực tế qua từng van điện từ
+  for (const comp of components) {
+    if (comp.type !== 'solenoid_valve') continue;
+    const res = compResults[comp.id];
+    if (!res) continue;
+    const inP = pressureAtNode.get(`${comp.id}:in`) ?? 0;
+    const outP = pressureAtNode.get(`${comp.id}:out`) ?? 0;
+    const maxP = Math.max(inP, outP);
+    const ratedP = comp.properties.maxPressureBar ?? 10;
+    res.pressureBar = Math.round(maxP * 100) / 100;
+    res.flowRateLph = res.valveOpen ? Math.round((valveFlowLph.get(comp.id) ?? 0) * 10) / 10 : 0;
+    if (maxP > ratedP) {
+      warnings.push({
+        componentId: comp.id,
+        code: 'pipe_overpressure',
+        message: `Van điện từ "${comp.properties.label ?? comp.id}" quá áp (${maxP.toFixed(1)} / ${ratedP.toFixed(1)} bar) — nguy cơ rò rỉ gioăng!`,
+      });
+    }
+  }
+
+  // 6. Cập nhật trạng thái đường ống (áp suất, sụt áp ma sát, vận tốc, chiều dòng chảy, cảnh báo vỡ ống)
   for (const pipe of pipes) {
     const aKey = `${pipe.from.componentId}:${pipe.from.pin}`;
     const bKey = `${pipe.to.componentId}:${pipe.to.pin}`;
@@ -595,18 +759,9 @@ export function solveHydraulics(
     const mat: PipeMaterial = pipe.pipeMaterial ?? 'pvc';
     const maxP = pipe.pipeMaxPressureBar ?? computePipeRatedPressureBar(diaMm, wallMm, mat);
 
-    let flowLph = activeFlowByPipe.get(pipe.id) ?? 0;
-    if (flowLph === 0 && pBar > 0.05) {
-      const aComp = compsById.get(pipe.from.componentId);
-      const bComp = compsById.get(pipe.to.componentId);
-      const pumpId =
-        aComp && motorPumpFlow.has(aComp.id)
-          ? aComp.id
-          : bComp && motorPumpFlow.has(bComp.id)
-            ? bComp.id
-            : null;
-      if (pumpId) flowLph = motorPumpFlow.get(pumpId) ?? 0;
-    }
+    const flowLph = absFlowByPipe.get(pipe.id) ?? 0;
+    const signedFlow = signedFlowByPipe.get(pipe.id) ?? 0;
+    const reverseFlow = flowLph > 1 && signedFlow < -0.5;
 
     const innerD = Math.max(4, diaMm - 2 * wallMm) / 1000;
     const areaM2 = Math.PI * (innerD / 2) ** 2;
@@ -623,6 +778,7 @@ export function solveHydraulics(
       velocityMs,
       frictionLossBar,
       pipeBurst: burst,
+      reverseFlow,
     };
 
     if (burst) {
@@ -634,33 +790,36 @@ export function solveHydraulics(
     }
   }
 
-  // 6. Tích phân mực nước bồn theo thời gian dt (bỏ qua bể ngầm vô cực ∞)
-  if (dt > 0) {
-    for (const comp of components) {
-      if (!isTankComponent(comp.type)) continue;
-      if (isInfiniteUndergroundTank(comp)) {
-        nextTankLevels[comp.id] = 100;
-        const res = compResults[comp.id];
-        if (res) {
-          res.waterLevelPct = 100;
-          res.flowRateLph = 0;
-        }
-        continue;
+  // 7. Cập nhật lưu lượng ròng & tích phân mực nước bồn theo thời gian dt (bỏ qua bể ngầm vô cực ∞)
+  for (const comp of components) {
+    if (!isTankComponent(comp.type)) continue;
+    const res = compResults[comp.id];
+    if (isInfiniteUndergroundTank(comp)) {
+      nextTankLevels[comp.id] = 100;
+      if (res) {
+        res.waterLevelPct = 100;
+        res.flowRateLph = 0;
       }
-      const isUnderground = comp.type === 'underground_tank';
-      const volL = Math.max(50, comp.properties.tankVolumeLiters ?? (isUnderground ? 2000 : 1000));
-      const inflow = tankInflowLph.get(comp.id) ?? 0;
-      const outflow = tankOutflowLph.get(comp.id) ?? 0;
+      continue;
+    }
+    const isUnderground = comp.type === 'underground_tank';
+    const volL = Math.max(50, comp.properties.tankVolumeLiters ?? (isUnderground ? 2000 : 1000));
+    const inflow = tankInflowLph.get(comp.id) ?? 0;
+    const outflow = tankOutflowLph.get(comp.id) ?? 0;
+    const netLph = Math.round((inflow - outflow) * 10) / 10;
+
+    if (dt > 0) {
       // Nhân hệ số tua nhanh thời gian 30x để người dùng thấy mực nước lên/xuống trực quan
       const netLiters = ((inflow - outflow) / 3600) * dt * 30;
       const curL = ((nextTankLevels[comp.id] ?? (isUnderground ? 100 : 70)) / 100) * volL;
       const nextPct = Math.max(0, Math.min(100, ((curL + netLiters) / volL) * 100));
       nextTankLevels[comp.id] = nextPct;
-      const res = compResults[comp.id];
       if (res) {
         res.waterLevelPct = Math.round(nextPct * 10) / 10;
-        res.flowRateLph = Math.round((inflow - outflow) * 10) / 10;
       }
+    }
+    if (res) {
+      res.flowRateLph = netLph;
     }
   }
 

@@ -41,16 +41,82 @@ test('Mạch mẫu tổng hợp PLC + Bể ngầm, Bơm nước & Van péc hoạ
   );
   assert.equal(critical.length, 0, `Không được có lỗi nghiêm trọng: ${JSON.stringify(critical)}`);
 
-  // Kiểm tra bể nước ngầm có áp tĩnh đầu ra = 0 bar, chỉ có 1 cổng OUT và ống hút có lưu lượng
+  // Kiểm tra bể nước ngầm có áp tĩnh đầu ra = 0 bar, chỉ có 1 cổng OUT và ống hút có lưu lượng đúng chiều
   assert.equal(res.components.tk_sump.pressureBar, 0, 'Bể nước ngầm không tự sinh áp trọng lực đầu ra');
   assert.ok((res.wires.wp_suction?.flowRateLph ?? 0) > 100, 'Ống hút nối bể ngầm vào cổng IN phải có lưu lượng');
+  assert.equal(res.wires.wp_suction?.reverseFlow, false, 'Ống hút nối tk_sump:out -> m1p_pump:p_in phải chảy thuận (reverseFlow=false)');
+  assert.ok((res.wires.wp2?.flowRateLph ?? 0) > 100, 'Ống trung gian wp2 (tk_1:out -> sv_1:in) phải có lưu lượng khi van mở');
+  assert.equal(res.wires.wp2?.reverseFlow, false, 'wp2 chảy thuận từ bồn ra van điện từ');
+  assert.equal(
+    res.components.sv_1.flowRateLph,
+    res.components.pr_1.flowRateLph,
+    'Lưu lượng qua van điện từ phải khớp lưu lượng péc tưới phía sau'
+  );
 
-  // Chạy mô phỏng theo thời gian thực (dt = 10s): bể ngầm vô cực ∞ luôn giữ 100%
-  const steppedRes = solveCircuit(preset.project.components, preset.project.wires, {
-    dt: 10,
-    tankLevels: { tk_sump: 100, tk_1: 75 },
-  });
+  // Nếu người dùng vẽ ngược ống hút từ m1p_pump:p_in -> tk_sump:out, engine phải đánh dấu reverseFlow = true
+  const reversedSuctionWires = preset.project.wires.map((w) =>
+    w.id === 'wp_suction'
+      ? { ...w, from: w.to, to: w.from }
+      : w
+  );
+  const revRes = solveCircuit(preset.project.components, reversedSuctionWires);
+  assert.equal(
+    revRes.wires.wp_suction?.reverseFlow,
+    true,
+    'Ống hút vẽ ngược (p_in -> out) phải được đánh dấu reverseFlow=true để nước vẫn chảy từ bể ngầm vào bơm'
+  );
+
+  // Khi đóng van điện từ (mở công tắc sw_vlv), wp2 giữ áp tĩnh nhưng lưu lượng = 0
+  const closedValveComps = preset.project.components.map((c) =>
+    c.id === 'sw_vlv' ? { ...c, properties: { ...c.properties, closed: false } } : c
+  );
+  const closedValveRes = solveCircuit(closedValveComps, preset.project.wires);
+  assert.equal(closedValveRes.components.sv_1.valveOpen, false, 'Van điện từ phải đóng khi ngắt công tắc');
+  assert.equal(closedValveRes.wires.wp2.flowRateLph, 0, 'wp2 không có dòng chảy khi van đóng');
+  assert.equal(closedValveRes.components.sv_1.flowRateLph, 0, 'Lưu lượng qua van đóng phải bằng 0');
+  assert.ok(closedValveRes.wires.wp2.pressureBar! > 0.2, 'wp2 vẫn giữ áp suất thủy tĩnh từ bồn TK1');
+
+  // Chạy mô phỏng theo thời gian thực (dt = 2s x 5 bước): bể ngầm vô cực ∞ luôn giữ 100%, bồn TK1 phải TĂNG mực nước
+  let levels: Record<string, number> = { tk_sump: 100, tk_1: 75 };
+  let steppedRes = res;
+  for (let i = 0; i < 5; i++) {
+    steppedRes = solveCircuit(preset.project.components, preset.project.wires, {
+      dt: 2,
+      tankLevels: levels,
+    });
+    assert.ok(steppedRes.nextTankLevels, 'solveCircuit phải trả về nextTankLevels');
+    levels = { ...steppedRes.nextTankLevels };
+  }
   assert.equal(steppedRes.components.tk_sump.waterLevelPct, 100, 'Bể ngầm vô cực không bao giờ tụt mực nước');
+  assert.ok(
+    (steppedRes.components.tk_1.waterLevelPct ?? 0) > 80,
+    `Bơm chạy (lưu lượng vào > ra) phải làm bồn TK1 tăng từ 75% lên > 80% (nhận ${steppedRes.components.tk_1.waterLevelPct}%)`
+  );
+
+  // Tắt bơm (mở CB) và giữ van péc tưới mở: bồn TK1 phải TỤT mực nước xuống dưới 75%
+  const pumpOffComps = preset.project.components.map((c) =>
+    c.id === 'cb1_1' ? { ...c, properties: { ...c.properties, closed: false } } : c
+  );
+  let drainLevels: Record<string, number> = { tk_sump: 100, tk_1: 75 };
+  let drainRes = steppedRes;
+  for (let i = 0; i < 5; i++) {
+    drainRes = solveCircuit(pumpOffComps, preset.project.wires, {
+      dt: 2,
+      tankLevels: drainLevels,
+    });
+    drainLevels = { ...(drainRes.nextTankLevels ?? drainLevels) };
+  }
+  assert.ok(
+    (drainRes.components.tk_1.waterLevelPct ?? 100) < 72,
+    `Khi tắt bơm và mở péc tưới, bồn TK1 phải tụt từ 75% xuống < 72% (nhận ${drainRes.components.tk_1.waterLevelPct}%)`
+  );
+
+  // Khi bồn TK1 cạn sạch (0%), péc tưới phải ngừng phun
+  const emptyTankRes = solveCircuit(pumpOffComps, preset.project.wires, {
+    dt: 0,
+    tankLevels: { tk_sump: 100, tk_1: 0 },
+  });
+  assert.equal(emptyTankRes.components.pr_1.flowRateLph, 0, 'Bồn cạn 0% thì péc tưới phải ngừng phun');
 
   // Tăng công suất bơm M1 từ 750W lên 3000W (vẫn dưới dòng cắt CB 16A) -> vỡ ống HDPE Ø32 t=2.0mm (6.3 bar) & tụt áp hạ lưu
   const highPowerComps = preset.project.components.map((c) =>
@@ -74,6 +140,51 @@ test('Mạch mẫu tổng hợp PLC + Bể ngầm, Bơm nước & Van péc hoạ
   assert.ok(
     (burstRes.wires.wp1.frictionLossBar ?? 0) > 0,
     'Phải tính tổn hao ma sát Darcy-Weisbach trên đường ống'
+  );
+
+  // Kiểm tra cô lập sự cố vỡ ống: một nhánh ống khác bị vỡ không được làm giảm lưu lượng bồn TK1
+  const twoBranchComps = [
+    ...preset.project.components,
+    {
+      id: 'tk_extra',
+      type: 'water_tank' as const,
+      x: 1300,
+      y: 220,
+      rotation: 0,
+      properties: { tankVolumeLiters: 500, tankElevationM: 4, waterLevelPct: 80, label: 'Bồn phụ' },
+    },
+    {
+      id: 'sv_extra',
+      type: 'solenoid_valve' as const,
+      x: 1450,
+      y: 220,
+      rotation: 0,
+      properties: { coilVoltage: 24, valveOrificeMm: 15, maxPressureBar: 10, label: 'Van phụ' },
+    },
+  ];
+  const twoBranchWires = [
+    ...preset.project.wires,
+    {
+      id: 'wp_extra_burst',
+      kind: 'pipe' as const,
+      pipeMaterial: 'hdpe' as const,
+      pipeDiameterMm: 63,
+      pipeWallMm: 1.5, // chịu áp rất thấp (< 2 bar)
+      pipeMaxPressureBar: 0.1,
+      from: { componentId: 'tk_extra', pin: 'out' },
+      to: { componentId: 'sv_extra', pin: 'in' },
+      color: '#0284c7',
+    },
+  ];
+  const isolatedRes = solveCircuit(twoBranchComps, twoBranchWires, {
+    dt: 0,
+    tankLevels: { tk_sump: 100, tk_1: 75, tk_extra: 80 },
+  });
+  assert.equal(isolatedRes.wires.wp_extra_burst.pipeBurst, true, 'Ống nhánh phụ phải vỡ');
+  assert.equal(
+    isolatedRes.components.tk_1.flowRateLph,
+    res.components.tk_1.flowRateLph,
+    'Sự cố vỡ ống ở nhánh khác không được làm tụt lưu lượng vào bồn TK1'
   );
 
   // Khi tắt chế độ vô cực và bể ngầm cạn (0%), bơm M1 phải ngừng tạo áp và cảnh báo chạy khô
@@ -160,3 +271,81 @@ test('Mạch mẫu MCU Máy tính bỏ túi tính đúng +, -, x, / và báo l�
   assert.match(cpp, /analogRead\(A1\)/);
   assert.match(cpp, /analogRead\(A2\)/);
 });
+
+test('Phao điện chống tràn / chống cạn tự động đóng cắt máy bơm AC 220V theo độ trễ (hysteresis)', () => {
+  const baseComps = [
+    { id: 'ac1', type: 'ac_source_1p' as const, x: 100, y: 180, rotation: 0, properties: { voltage: 220, frequency: 50 } },
+    {
+      id: 'fs1',
+      type: 'float_switch' as const,
+      x: 280,
+      y: 180,
+      rotation: 0,
+      properties: { floatMode: 'fill' as const, targetTankId: 'tk1', floatLowPct: 30, floatHighPct: 90 },
+    },
+    {
+      id: 'm1',
+      type: 'motor_1p' as const,
+      x: 460,
+      y: 180,
+      rotation: 0,
+      properties: { ratedPower: 750, motorHead: 'pump' as const },
+    },
+    {
+      id: 'bn1',
+      type: 'underground_tank' as const,
+      x: 460,
+      y: 360,
+      rotation: 0,
+      properties: { infiniteSource: true, waterLevelPct: 100 },
+    },
+    {
+      id: 'tk1',
+      type: 'water_tank' as const,
+      x: 680,
+      y: 180,
+      rotation: 0,
+      properties: { tankVolumeLiters: 1000, tankElevationM: 4, waterLevelPct: 25 },
+    },
+  ];
+  const baseWires = [
+    { id: 'we1', from: { componentId: 'ac1', pin: 'l' }, to: { componentId: 'fs1', pin: 'com' }, color: '#ef4444' },
+    { id: 'we2', from: { componentId: 'fs1', pin: 'no' }, to: { componentId: 'm1', pin: 'l' }, color: '#ef4444' },
+    { id: 'we3', from: { componentId: 'ac1', pin: 'n' }, to: { componentId: 'm1', pin: 'n' }, color: '#334155' },
+    { id: 'wp1', kind: 'pipe' as const, from: { componentId: 'bn1', pin: 'out' }, to: { componentId: 'm1', pin: 'p_in' }, color: '#0369a1' },
+    { id: 'wp2', kind: 'pipe' as const, from: { componentId: 'm1', pin: 'p_out' }, to: { componentId: 'tk1', pin: 'in' }, color: '#0284c7' },
+  ];
+
+  // Bồn đang cạn (25% <= 30%): phao ĐÓNG -> bơm chạy
+  const rLow = solveCircuit(baseComps, baseWires, { dt: 0, tankLevels: { bn1: 100, tk1: 25 }, floatSwitchStates: {} });
+  assert.equal(rLow.components.fs1.status, 'closed', 'Dưới 30%, phao chống tràn phải đóng COM-NO');
+  assert.ok((rLow.components.m1.pressureBar ?? 0) > 1, 'Bơm phải chạy khi phao đóng');
+
+  // Mực dâng lên giữa khoảng trễ (60%): giữ nguyên trạng thái ĐÓNG
+  const rMidRise = solveCircuit(baseComps, baseWires, { dt: 0, tankLevels: { bn1: 100, tk1: 60 }, floatSwitchStates: rLow.nextFloatSwitchStates });
+  assert.equal(rMidRise.components.fs1.status, 'closed', 'Ở 60% khi đang bơm lên, phao giữ đóng (hysteresis)');
+  assert.ok((rMidRise.components.m1.pressureBar ?? 0) > 1, 'Bơm tiếp tục chạy');
+
+  // Đạt ngưỡng đầy (92% >= 90%): phao NGẮT -> bơm dừng
+  const rFull = solveCircuit(baseComps, baseWires, { dt: 0, tankLevels: { bn1: 100, tk1: 92 }, floatSwitchStates: rMidRise.nextFloatSwitchStates });
+  assert.equal(rFull.nextFloatSwitchStates?.fs1, false, 'Đạt >=90%, nextFloatSwitchStates phải ngắt');
+  const rAfterFull = solveCircuit(baseComps, baseWires, { dt: 0, tankLevels: { bn1: 100, tk1: 92 }, floatSwitchStates: rFull.nextFloatSwitchStates });
+  assert.equal(rAfterFull.components.fs1.status, 'open', 'Đầy bồn thì tiếp điểm COM-NO phải mở');
+  assert.equal(rAfterFull.components.m1.pressureBar, 0, 'Bơm phải dừng hẳn khi phao ngắt chống tràn');
+
+  // Mực rút về giữa khoảng trễ (60%): vẫn GIỮ NGẮT cho tới khi <=30%
+  const rMidDrop = solveCircuit(baseComps, baseWires, { dt: 0, tankLevels: { bn1: 100, tk1: 60 }, floatSwitchStates: rAfterFull.nextFloatSwitchStates });
+  assert.equal(rMidDrop.components.fs1.status, 'open', 'Ở 60% khi đang rút nước, phao giữ ngắt (chống nhấp nhả)');
+  assert.equal(rMidDrop.components.m1.pressureBar, 0, 'Bơm chưa được bật lại ở 60%');
+
+  // Chế độ chống cạn (drain): bể ngầm hết nước (<=30%) thì ngắt bơm
+  const drainComps = baseComps.map((c) => {
+    if (c.id === 'bn1') return { ...c, properties: { ...c.properties, infiniteSource: false, waterLevelPct: 10 } };
+    if (c.id === 'fs1') return { ...c, properties: { floatMode: 'drain' as const, targetTankId: 'bn1', floatLowPct: 20, floatHighPct: 60 } };
+    return c;
+  });
+  const rDrainCut = solveCircuit(drainComps, baseWires, { dt: 0, tankLevels: { bn1: 10, tk1: 50 }, floatSwitchStates: { fs1: true } });
+  assert.equal(rDrainCut.components.fs1.status, 'open', 'Chế độ chống cạn: bể ngầm 10% <= 20% phải ngắt bơm');
+  assert.equal(rDrainCut.components.m1.pressureBar, 0, 'Bơm bị ngắt bảo vệ chạy khô');
+});
+

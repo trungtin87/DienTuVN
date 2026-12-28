@@ -1797,6 +1797,81 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
       );
     }
 
+    case 'float_switch': {
+      const mode = properties.floatMode === 'drain' ? 'drain' : 'fill';
+      const low = properties.floatLowPct ?? 30;
+      const high = properties.floatHighPct ?? 90;
+      const lvl = isSimulating
+        ? (simResult?.waterLevelPct ?? properties.waterLevelPct ?? 50)
+        : (properties.waterLevelPct ?? 50);
+      const noClosed = isSimulating
+        ? simResult?.status === 'closed'
+        : mode === 'fill'
+          ? lvl < high
+          : lvl > low;
+      // Vị trí phao nổi di chuyển dọc theo mực nước
+      const buoyY = 34 - Math.max(0, Math.min(100, lvl)) * 0.24;
+      const badgeLabel = mode === 'fill'
+        ? (noClosed ? 'CẤP BƠM' : 'ĐẦY · NGẮT')
+        : (noClosed ? 'ĐỦ NƯỚC' : 'CẠN · NGẮT');
+      return (
+        <g>
+          {/* Vỏ công tắc phao trên */}
+          <rect x={-44} y={-40} width={88} height={46} rx={7} fill="#0f172a" stroke={noClosed ? '#10b981' : '#64748b'} strokeWidth={1.8} />
+          {/* Đèn trạng thái */}
+          <circle cx={-34} cy={-30} r={3.5} fill={noClosed ? '#10b981' : '#f59e0b'} />
+          <text x={4} y={-28} textAnchor="middle" fill="#e2e8f0" fontSize={7.2} fontWeight={700} className="select-none font-mono">
+            {mode === 'fill' ? 'CHỐNG TRÀN' : 'CHỐNG CẠN'}
+          </text>
+          {/* Chân dẫn nội bộ COM -> NO / NC */}
+          <line x1={-52} y1={-16} x2={-22} y2={-16} stroke="#94a3b8" strokeWidth={2.4} />
+          <line x1={26} y1={-26} x2={52} y2={-26} stroke={noClosed ? '#10b981' : '#64748b'} strokeWidth={2.4} />
+          <line x1={26} y1={-2} x2={52} y2={-2} stroke={!noClosed ? '#38bdf8' : '#64748b'} strokeWidth={2.4} />
+          {/* Điểm tiếp xúc */}
+          <circle cx={-22} cy={-16} r={3.2} fill="#f8fafc" stroke="#334155" strokeWidth={1.2} />
+          <circle cx={26} cy={-26} r={3} fill={noClosed ? '#10b981' : '#475569'} />
+          <circle cx={26} cy={-2} r={3} fill={!noClosed ? '#38bdf8' : '#475569'} />
+          {/* Lưỡi tiếp điểm đảo giữa NO và NC */}
+          <line
+            x1={-22}
+            y1={-16}
+            x2={25}
+            y2={noClosed ? -26 : -2}
+            stroke={noClosed ? '#34d399' : '#7dd3fc'}
+            strokeWidth={3}
+            strokeLinecap="round"
+          />
+          <text x={1} y={-10} textAnchor="middle" fill={noClosed ? '#6ee7b7' : '#bae6fd'} fontSize={6.5} fontWeight={700} className="select-none font-mono">
+            {badgeLabel}
+          </text>
+          {/* Ống thước mực nước & phao nổi phía dưới */}
+          <line x1={-16} y1={6} x2={-16} y2={38} stroke="#64748b" strokeWidth={2} strokeDasharray="3 2" />
+          <rect x={-4} y={8} width={44} height={32} rx={5} fill="#e0f2fe" fillOpacity={0.9} stroke="#0369a1" strokeWidth={1.5} />
+          <rect
+            x={-2.5}
+            y={40 - Math.max(2, (Math.max(0, Math.min(100, lvl)) / 100) * 30)}
+            width={41}
+            height={Math.max(2, (Math.max(0, Math.min(100, lvl)) / 100) * 30)}
+            rx={3}
+            fill="#0284c7"
+            fillOpacity={0.78}
+          />
+          {/* Quả phao cam nổi trên mặt nước */}
+          <line x1={-16} y1={6} x2={-16} y2={buoyY} stroke="#334155" strokeWidth={1.8} />
+          <circle cx={-16} cy={buoyY} r={7.5} fill="#f97316" stroke="#7c2d12" strokeWidth={1.5} />
+          <circle cx={-18} cy={buoyY - 2} r={2} fill="#fed7aa" />
+          {/* Chữ hiển thị mực nước % */}
+          <text x={18} y={28} textAnchor="middle" fill="#0f172a" fontSize={8.5} fontWeight={700} className="select-none font-mono">
+            {Math.round(lvl)}%
+          </text>
+          {/* Mốc ngưỡng thấp / cao nhỏ gọn */}
+          <text x={18} y={48} textAnchor="middle" fill="#475569" fontSize={6.5} fontWeight={600} className="select-none font-mono">
+            {low}%–{high}%
+          </text>
+        </g>
+      );
+    }
+
     case 'ground_pe': {
       const rOhm = properties.groundResistanceOhm ?? 4;
       const gType = properties.groundType ?? 'pe';

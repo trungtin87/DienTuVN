@@ -59,6 +59,7 @@ import {
   PIPE_WALL_OPTIONS,
 } from '../../engine/hydraulics';
 import { CIRCUIT_PRESETS } from '../../engine/presets';
+import { PresetThumbnail } from './PresetThumbnail';
 import type {
   ComponentType,
   LedColor,
@@ -489,6 +490,16 @@ const MiniPartIcon: React.FC<{ type: ComponentType }> = ({ type }) => {
           <line x1="22" y1="28" x2="22" y2="16" stroke="#475569" strokeWidth="3.2" strokeLinecap="round" />
           <rect x="16" y="21" width="12" height="4" rx="1.5" fill="#dc2626" />
           <path d="M22 15 L31 8 M22 15 L34 15 M22 15 L31 22" stroke="#38bdf8" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'float_switch':
+      return (
+        <svg viewBox="0 0 40 40" className="h-7 w-7" aria-hidden="true">
+          <rect x="8" y="6" width="24" height="12" rx="2.5" fill="#0f172a" stroke="#10b981" strokeWidth="1.6" />
+          <line x1="12" y1="12" x2="26" y2="10" stroke="#34d399" strokeWidth="2" strokeLinecap="round" />
+          <line x1="20" y1="18" x2="20" y2="27" stroke="#334155" strokeWidth="1.8" />
+          <circle cx="20" cy="29" r="5.5" fill="#f97316" stroke="#9a3412" strokeWidth="1.4" />
+          <path d="M8 31 Q14 28 20 31 T32 31" fill="none" stroke="#0284c7" strokeWidth="1.8" strokeLinecap="round" />
         </svg>
       );
     case 'ground_pe':
@@ -939,9 +950,15 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 onMobileOpenChange(false);
                 showToast(`Đã tải mẫu "${preset.name}".`, 'success');
               }}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-left text-xs hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+              className="flex w-full items-center gap-2.5 rounded-lg border border-slate-200 p-1.5 text-left text-xs hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
             >
-              <span className="font-medium text-slate-800 dark:text-slate-200">{preset.name}</span>
+              <PresetThumbnail
+                project={preset.project}
+                className="h-12 w-16 shrink-0"
+              />
+              <span className="line-clamp-2 font-medium leading-snug text-slate-800 dark:text-slate-200">
+                {preset.name}
+              </span>
             </button>
           ))}
         </div>
@@ -3712,6 +3729,157 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   <span className="text-slate-600 dark:text-slate-400">Lưu lượng phun:</span>
                   <span className="font-semibold text-sky-800 dark:text-sky-300">
                     {curFlow.toFixed(1)} L/h
+                  </span>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {selectedComp.type === 'float_switch' && (() => {
+          const mode = props.floatMode === 'drain' ? 'drain' : 'fill';
+          const low = props.floatLowPct ?? 30;
+          const high = props.floatHighPct ?? 90;
+          const tanks = components.filter((c) => c.type === 'water_tank' || c.type === 'underground_tank');
+          const manualLvl = props.waterLevelPct ?? 50;
+          const liveLvl = isSimulating && simComp?.waterLevelPct !== undefined ? simComp.waterLevelPct : manualLvl;
+          const isClosed = isSimulating && simComp ? simComp.status === 'closed' : (mode === 'fill' ? liveLvl < high : liveLvl > low);
+          return (
+            <div className="space-y-3">
+              <div>
+                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">Chế độ hoạt động</p>
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updateComponentProperties(selectedComp.id, { floatMode: 'fill' })}
+                    className={`rounded-md border py-1.5 text-[11px] font-semibold cursor-pointer ${
+                      mode === 'fill'
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-700 dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    Chống tràn (cấp)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateComponentProperties(selectedComp.id, { floatMode: 'drain' })}
+                    className={`rounded-md border py-1.5 text-[11px] font-semibold cursor-pointer ${
+                      mode === 'drain'
+                        ? 'border-amber-600 bg-amber-50 text-amber-700 dark:border-amber-500 dark:bg-amber-950/60 dark:text-amber-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    Chống cạn (hút)
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="insp-fs-tank" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Bồn / bể nước theo dõi
+                </label>
+                <select
+                  id="insp-fs-tank"
+                  value={props.targetTankId ?? ''}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, {
+                      targetTankId: e.target.value || undefined,
+                    })
+                  }
+                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                >
+                  <option value="">Tự chọn bồn gần nhất</option>
+                  {tanks.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.properties.designator ?? t.id} — {t.properties.label ?? t.type}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="insp-fs-low" className="font-medium text-slate-700 dark:text-slate-300">
+                    Ngưỡng thấp (%)
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {low}%
+                  </span>
+                </div>
+                <input
+                  id="insp-fs-low"
+                  type="range"
+                  min={5}
+                  max={Math.max(10, high - 5)}
+                  value={low}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, { floatLowPct: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-emerald-600"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="insp-fs-high" className="font-medium text-slate-700 dark:text-slate-300">
+                    Ngưỡng cao (%)
+                  </label>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {high}%
+                  </span>
+                </div>
+                <input
+                  id="insp-fs-high"
+                  type="range"
+                  min={Math.min(95, low + 5)}
+                  max={100}
+                  value={high}
+                  onChange={(e) =>
+                    updateComponentProperties(selectedComp.id, { floatHighPct: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-sky-600"
+                />
+              </div>
+
+              {tanks.length === 0 && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor="insp-fs-simlvl" className="font-medium text-slate-700 dark:text-slate-300">
+                      Mực nước giả lập (%)
+                    </label>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                      {manualLvl}%
+                    </span>
+                  </div>
+                  <input
+                    id="insp-fs-simlvl"
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={manualLvl}
+                    onChange={(e) =>
+                      updateComponentProperties(selectedComp.id, { waterLevelPct: Number(e.target.value) }, false)
+                    }
+                    className="w-full accent-orange-500"
+                  />
+                </div>
+              )}
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] space-y-1 dark:border-slate-700 dark:bg-slate-800/60">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Mực nước đo:</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">{liveLvl.toFixed(1)}%</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">COM–NO:</span>
+                  <span className={`font-semibold ${isClosed ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'}`}>
+                    {isClosed ? 'ĐÓNG (Bật bơm)' : 'MỞ (Ngắt bơm)'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">COM–NC:</span>
+                  <span className={`font-semibold ${!isClosed ? 'text-sky-600 dark:text-sky-400' : 'text-slate-500'}`}>
+                    {!isClosed ? 'ĐÓNG' : 'MỞ'}
                   </span>
                 </div>
               </div>

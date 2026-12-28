@@ -1,7 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { CircuitCanvas } from './components/canvas/CircuitCanvas';
-import { CodeDrawer } from './components/ui/CodeDrawer';
 import { OfflineIndicator } from './components/ui/PWAControls';
+
+const CodeDrawer = React.lazy(() =>
+  import('./components/ui/CodeDrawer').then((m) => ({ default: m.CodeDrawer }))
+);
 import { QuickFinderModal } from './components/ui/QuickFinderModal';
 import { RightPanel } from './components/ui/RightPanel';
 import { TopToolbar } from './components/ui/TopToolbar';
@@ -181,7 +184,17 @@ export default function App() {
             rightPanelOpen={rightPanelOpen}
             onToggleRightPanel={toggleRightPanel}
           />
-          <CodeDrawer />
+          {codeDrawerOpen && (
+            <Suspense
+              fallback={
+                <div className="flex h-48 shrink-0 items-center justify-center border-t border-slate-200 bg-white text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+                  Đang tải trình soạn mã Blockly &amp; PLC...
+                </div>
+              }
+            >
+              <CodeDrawer />
+            </Suspense>
+          )}
         </div>
         <RightPanel
           desktopOpen={rightPanelOpen}

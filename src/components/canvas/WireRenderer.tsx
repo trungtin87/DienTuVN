@@ -479,7 +479,10 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
               strokeLinecap="round"
               strokeLinejoin="round"
               className="pointer-events-none wire-flow-fwd"
-              style={{ animationDuration: `${durationSec.toFixed(2)}s` }}
+              style={{
+                animationDuration: `${durationSec.toFixed(2)}s`,
+                animationDirection: simResult?.reverseFlow ? 'reverse' : 'normal',
+              }}
             />
           )}
           {(() => {
@@ -491,11 +494,30 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
             const my = (midA.y + midB.y) / 2;
             const pBar = simResult?.pressureBar ?? 0;
             const vMs = simResult?.velocityMs ?? 0;
+            const flowLph = simResult?.flowRateLph ?? 0;
             const segLen = Math.hypot(midB.x - midA.x, midB.y - midA.y);
+            const segAngleDeg = (Math.atan2(midB.y - midA.y, midB.x - midA.x) * 180) / Math.PI;
+            const chevronAngle = simResult?.reverseFlow ? segAngleDeg + 180 : segAngleDeg;
+            const showChevron = isSimulating && flowLph > 1 && !isPipeBurst && segLen >= 28;
             const showTelemetry =
               isSimulating && !isPipeBurst && (isSelected || (pBar > 0.25 && segLen >= 88));
             return (
               <>
+                {showChevron && (
+                  <g
+                    transform={`translate(${mx}, ${my}) rotate(${chevronAngle})`}
+                    className="pointer-events-none"
+                  >
+                    <path
+                      d="M -4 -3.5 L 3 0 L -4 3.5"
+                      fill="none"
+                      stroke="#f0f9ff"
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </g>
+                )}
                 {isPipeBurst && (
                   <g transform={`translate(${mx}, ${my})`} className="pointer-events-none">
                     {/* Tia nước phun vỡ ống */}
@@ -571,8 +593,8 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
           );
         })}
 
-      {/* Animated current flow when simulating (AC oscillates back and forth, DC flows steadily) */}
-      {isActive && simResult?.isAc && (
+      {/* Animated current flow when simulating (chỉ cho dây điện, KHÔNG vẽ hạt điện trên ống nước) */}
+      {isActive && !isPipe && simResult?.isAc && (
         <path
           d={d}
           fill="none"
@@ -585,7 +607,7 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
           style={{ animationDuration: '0.65s' }}
         />
       )}
-      {isActive && !simResult?.isAc && (
+      {isActive && !isPipe && !simResult?.isAc && (
         <path
           d={d}
           fill="none"
