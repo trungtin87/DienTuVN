@@ -52,7 +52,7 @@ jobs:
         run: npm run lint
 
       - name: Run unit tests
-        run: npx --yes tsx --test src/engine/*.test.ts
+        run: npx --no-install tsx --test --test-reporter=spec src/engine/*.test.ts
 
       - name: Build DIENTUVN for GitHub Pages
         env:
