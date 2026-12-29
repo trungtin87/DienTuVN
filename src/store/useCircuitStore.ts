@@ -5,7 +5,7 @@ import {
   McuBlocklyRunner,
 } from '../engine/blocklyRuntime';
 import { COMPONENT_DEFS } from '../engine/componentMeta';
-import { DEFAULT_PROJECT } from '../engine/presets';
+import { CIRCUIT_PRESETS, DEFAULT_PROJECT } from '../engine/presets';
 import {
   AMBIENT_TEMP_C,
   getComponentThermalParams,
@@ -49,13 +49,16 @@ import type {
   WireWaypoint,
 } from '../engine/types';
 import {
+  loadAutoRouteFromStorage,
   loadProjectFromStorage,
   loadSavedGroups,
   loadThemeFromStorage,
   parseGroupJson,
+  saveAutoRouteToStorage,
   saveProjectToStorage,
   saveSavedGroups,
   saveThemeToStorage,
+  syncOutdatedPresetGroups,
 } from '../utils/storage';
 
 export const GRID_SIZE = 20;
@@ -185,6 +188,7 @@ interface CircuitState {
   codeDrawerTab: 'blocks' | 'code' | 'plc';
   gridMode: 'dots' | 'lines' | 'dashed' | 'hidden';
   snapToGridEnabled: boolean;
+  autoRouteEnabled: boolean;
   textPlacementMode: boolean;
   selection: Selection;
   selectionSource: 'canvas' | 'palette';
@@ -224,6 +228,7 @@ interface CircuitState {
   setActiveMcuId: (mcuId: string | null) => void;
   setGridMode: (mode: 'dots' | 'lines' | 'dashed' | 'hidden') => void;
   setSnapToGridEnabled: (enabled: boolean) => void;
+  setAutoRouteEnabled: (enabled: boolean) => void;
   setTextPlacementMode: (enabled: boolean) => void;
   addCanvasText: (text: Omit<CanvasText, 'id'>) => void;
   updateCanvasText: (id: string, patch: Partial<Omit<CanvasText, 'id'>>) => void;
@@ -373,8 +378,16 @@ const initialProject: CircuitProject = {
   components: ensureComponentDesignators(rawInitialProject.components),
 };
 
-const initialSavedGroups: SavedComponentGroup[] =
+const rawSavedGroups: SavedComponentGroup[] =
   typeof window !== 'undefined' ? loadSavedGroups() : [];
+const syncedGroupsResult = syncOutdatedPresetGroups(rawSavedGroups, CIRCUIT_PRESETS);
+const initialSavedGroups: SavedComponentGroup[] = syncedGroupsResult.groups;
+if (typeof window !== 'undefined' && syncedGroupsResult.changed) {
+  saveSavedGroups(initialSavedGroups);
+}
+
+const initialAutoRoute: boolean =
+  typeof window !== 'undefined' ? loadAutoRouteFromStorage() : true;
 
 const initialTheme: 'light' | 'dark' =
   typeof window !== 'undefined' ? loadThemeFromStorage() : 'light';
@@ -443,6 +456,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   codeDrawerTab: 'blocks',
   gridMode: 'dots',
   snapToGridEnabled: true,
+  autoRouteEnabled: initialAutoRoute,
   textPlacementMode: false,
   selection: null,
   selectionSource: 'canvas',
@@ -542,6 +556,12 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   setActiveMcuId: (mcuId) => set({ activeMcuId: mcuId }),
   setGridMode: (gridMode) => set({ gridMode }),
   setSnapToGridEnabled: (snapToGridEnabled) => set({ snapToGridEnabled }),
+  setAutoRouteEnabled: (autoRouteEnabled) => {
+    set({ autoRouteEnabled });
+    if (typeof window !== 'undefined') {
+      saveAutoRouteToStorage(autoRouteEnabled);
+    }
+  },
   setTextPlacementMode: (textPlacementMode) =>
     set(
       textPlacementMode
@@ -868,6 +888,11 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     }
     if (target.type === 'pir_sensor') {
       state.updateComponentProperties(id, { motionDetected: !target.properties.motionDetected }, false);
+      return;
+    }
+    if (target.type === 'estop_button') {
+      const nextLatched = !(target.properties.estopLatched || target.properties.closed === false);
+      state.updateComponentProperties(id, { estopLatched: nextLatched, closed: !nextLatched }, false);
       return;
     }
     state.updateComponentProperties(id, { closed: !target.properties.closed }, false);

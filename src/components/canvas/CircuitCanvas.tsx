@@ -24,9 +24,9 @@ import { getTemperatureColor, SPEAKER_BAND_SPECS } from '../../engine/physics';
 import type { CircuitComponent, ComponentType, WireEndpoint } from '../../engine/types';
 import { GRID_SIZE, snapToGrid, useCircuitStore } from '../../store/useCircuitStore';
 import {
+  computeAllWirePolylines,
   computeSmartSnap,
   findSegmentCrossings,
-  getWirePolylinePoints,
   moveOrthogonalSegment,
   projectPointToPolyline,
   type AlignmentGuide,
@@ -104,6 +104,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     canvasTexts,
     gridMode,
     snapToGridEnabled,
+    autoRouteEnabled,
     textPlacementMode,
     selection,
     selectedComponentIds,
@@ -292,19 +293,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   // Tính đường polyline trực giao & phát hiện cầu nhảy / giao điểm cho tất cả dây
   const { polylineMap, bridgesByWireId, allCrossings } = useMemo(() => {
+    const pMap = computeAllWirePolylines(wires, componentsByIdRecord, autoRouteEnabled);
     const list = wires.map((w) => ({
       id: w.id,
-      points: getWirePolylinePoints(w, componentsByIdRecord),
+      points: pMap[w.id] ?? [],
     }));
-    const pMap: Record<string, Point2D[]> = {};
-    for (const item of list) pMap[item.id] = item.points;
     const crossingInfo = findSegmentCrossings(list, junctions);
     return {
       polylineMap: pMap,
       bridgesByWireId: crossingInfo.bridgesByWireId,
       allCrossings: crossingInfo.allCrossings,
     };
-  }, [componentsByIdRecord, junctions, wires]);
+  }, [autoRouteEnabled, componentsByIdRecord, junctions, wires]);
 
   const screenToWorld = useCallback(
     (clientX: number, clientY: number) => {
@@ -1620,21 +1620,46 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       <g
                         key={pin.id}
                         transform={`translate(${lx}, ${ly})`}
-                        onClick={(e) => handlePinClick(e, { componentId: comp.id, pin: pin.id })}
-                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          if (isJunction && !pendingWireFrom) {
+                            e.stopPropagation();
+                            setSelection({ kind: 'component', id: comp.id }, 'canvas');
+                            return;
+                          }
+                          handlePinClick(e, { componentId: comp.id, pin: pin.id });
+                        }}
+                        onDoubleClick={(e) => {
+                          if (isJunction) {
+                            e.stopPropagation();
+                            setPendingWireFrom({ componentId: comp.id, pin: pin.id });
+                          }
+                        }}
+                        onPointerDown={(e) => {
+                          // Khi không trong chế độ nối dây, để Nút nối nhận thao tác chọn và kéo thả như linh kiện thường
+                          if (isJunction && !pendingWireFrom) {
+                            return;
+                          }
+                          e.stopPropagation();
+                        }}
                         onPointerEnter={() => setHoveredPin(pinKey)}
                         onPointerLeave={() => setHoveredPin(null)}
-                        className="cursor-crosshair"
+                        className={isJunction && !pendingWireFrom ? 'cursor-move' : 'cursor-crosshair'}
                         role="button"
                         tabIndex={isBreadboard ? -1 : 0}
-                        aria-label={`Chân ${pin.label} của ${comp.properties.label || comp.id}`}
+                        aria-label={
+                          isJunction
+                            ? `Nút nối ${comp.id} (kéo để di chuyển, nhấp đúp để nối dây)`
+                            : `Chân ${pin.label} của ${comp.properties.label || comp.id}`
+                        }
                       >
                         <circle r={isBreadboard ? 7 : isJunction ? 12 : 13} fill="transparent" />
-                        {(isHovered || isSource) && (
+                        {(isHovered || isSource || (isJunction && isSelected)) && (
                           <circle
-                            r={isBreadboard ? 7 : isJunction ? 9 : 10}
-                            fill={isSource ? '#0284c7' : '#38bdf8'}
-                            fillOpacity={0.32}
+                            r={isBreadboard ? 7 : isJunction ? 10.5 : 10}
+                            fill={isSource ? '#0284c7' : isJunction && isSelected ? '#0284c7' : '#38bdf8'}
+                            fillOpacity={isJunction && isSelected ? 0.28 : 0.32}
+                            stroke={isJunction && isSelected ? '#0284c7' : 'none'}
+                            strokeWidth={isJunction && isSelected ? 1.8 : 0}
                           />
                         )}
                         <circle
@@ -1644,7 +1669,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                                 ? 4.5
                                 : 3.2
                               : isJunction
-                                ? isHovered || isSource
+                                ? isHovered || isSource || isSelected
                                   ? 6.5
                                   : 5.2
                                 : isHovered || isSource

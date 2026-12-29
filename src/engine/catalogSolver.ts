@@ -60,6 +60,13 @@ export function getCatalogSensorOutputSpec(
       const vOut = 4.2 - 3.0 * (pct / 100);
       return { outPin: 'sig', voltage: vOut, rOut: 100 };
     }
+    case 'dht22': {
+      const tempC = Math.max(-40, Math.min(80, comp.properties.temperatureC ?? 28));
+      const hum = Math.max(0, Math.min(100, comp.properties.humidityPct ?? 65));
+      // Tín hiệu đại diện 0..3.3V kết hợp nhiệt độ & độ ẩm để mạch cảm biến có phản hồi rõ
+      const vOut = Math.max(0.2, Math.min(3.3, 0.5 + (hum / 100) * 1.8 + ((tempC + 20) / 100) * 0.8));
+      return { outPin: 'data', voltage: vOut, rOut: 120 };
+    }
     default:
       return null;
   }
@@ -84,6 +91,19 @@ export function getCatalogTwoPinResistance(comp: CircuitComponent): number | nul
     }
     case 'tilt_sensor':
       return comp.properties.tilted ? R_OFF : R_ON;
+    case 'estop_button':
+      return comp.properties.estopLatched || comp.properties.closed === false ? R_OFF : R_ON;
+    case 'crystal':
+      return R_HIGHZ;
+    case 'varistor_mov':
+      return 1e7;
+    case 'pilot_lamp':
+      return Math.max(20, comp.properties.resistance ?? 2400);
+    case 'submersible_pump_dc': {
+      const v = comp.properties.ratedVoltage ?? 12;
+      const p = Math.max(2, comp.properties.ratedPower ?? 18);
+      return Math.max(1, (v * v) / p);
+    }
     case 'oscilloscope':
       return 1e8;
     default:
@@ -97,11 +117,18 @@ export function getCatalogTwoPinIds(comp: CircuitComponent): [string, string] | 
       return ['anode', 'cathode'];
     case 'oscilloscope':
       return ['pos', 'neg'];
+    case 'pilot_lamp':
+      return ['x1', 'x2'];
+    case 'submersible_pump_dc':
+      return ['pos', 'neg'];
     case 'light_bulb':
     case 'capacitor_nonpol':
     case 'flex_sensor':
     case 'force_sensor':
     case 'tilt_sensor':
+    case 'crystal':
+    case 'varistor_mov':
+    case 'estop_button':
       return ['p1', 'p2'];
     default:
       return null;
@@ -154,6 +181,38 @@ export function stampCatalogComponent(
       const nVcc = graph.pinToNode[getPinKey(comp.id, 'vcc')];
       const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
       stampConductance(nVcc, nGnd, 1 / 500);
+      return true;
+    }
+    case 'dht22':
+    case 'oled_ssd1306':
+    case 'opamp_lm358':
+    case 'comparator_lm393':
+    case 'ic_74hc595':
+    case 'ic_cd4017':
+    case 'ic_cd4511': {
+      const nVcc = graph.pinToNode[getPinKey(comp.id, 'vcc')];
+      const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
+      stampConductance(nVcc, nGnd, 1 / 800);
+      return true;
+    }
+    case 'driver_l298n': {
+      const nVs = graph.pinToNode[getPinKey(comp.id, 'vs')];
+      const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
+      stampConductance(nVs, nGnd, 1 / 500);
+      return true;
+    }
+    case 'esp32': {
+      const nVin = graph.pinToNode[getPinKey(comp.id, 'vin')];
+      const n3v3 = graph.pinToNode[getPinKey(comp.id, 'v3v3')];
+      const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
+      stampConductance(nVin, nGnd, 1 / 1000);
+      stampConductance(n3v3, nGnd, 1 / 1000);
+      return true;
+    }
+    case 'vfd_drive': {
+      const nL = graph.pinToNode[getPinKey(comp.id, 'l')];
+      const nN = graph.pinToNode[getPinKey(comp.id, 'n')];
+      stampConductance(nL, nN, 1 / 400);
       return true;
     }
     case 'wire_junction':
@@ -230,8 +289,16 @@ export function extractCatalogResult(
       addInjection(k1, -current);
       addInjection(k2, current);
     }
+    const isPumpRunning = comp.type === 'submersible_pump_dc' && voltageDrop >= 4.0;
+    const isPilotLit = comp.type === 'pilot_lamp' && voltageDrop >= 5.0;
     const brightness =
-      comp.type === 'light_bulb' ? Math.max(0, Math.min(1, voltageDrop / 6)) : 0;
+      comp.type === 'light_bulb'
+        ? Math.max(0, Math.min(1, voltageDrop / 6))
+        : isPilotLit
+          ? Math.max(0.25, Math.min(1, voltageDrop / (comp.properties.ratedVoltage ?? 220)))
+          : isPumpRunning
+            ? Math.max(0.3, Math.min(1, voltageDrop / (comp.properties.ratedVoltage ?? 12)))
+            : 0;
     return {
       addedSourceCurrent: 0,
       result: {
@@ -242,15 +309,24 @@ export function extractCatalogResult(
         power: Math.abs(current * voltageDrop),
         brightness,
         status:
-          comp.type === 'light_bulb' && brightness > 0.05
-            ? 'on'
-            : comp.type === 'tilt_sensor'
-              ? comp.properties.tilted
+          comp.type === 'submersible_pump_dc'
+            ? isPumpRunning
+              ? 'running'
+              : 'open'
+            : comp.type === 'estop_button'
+              ? comp.properties.estopLatched || comp.properties.closed === false
                 ? 'open'
                 : 'closed'
-              : Math.abs(current) >= 1e-5
-                ? 'ok'
-                : 'open',
+              : (comp.type === 'light_bulb' || comp.type === 'pilot_lamp') && brightness > 0.05
+                ? 'on'
+                : comp.type === 'tilt_sensor'
+                  ? comp.properties.tilted
+                    ? 'open'
+                    : 'closed'
+                  : Math.abs(current) >= 1e-6
+                    ? 'ok'
+                    : 'open',
+        ...(isPumpRunning ? { actualRpm: Math.round(2800 * Math.min(1.2, voltageDrop / (comp.properties.ratedVoltage ?? 12))), ratedRpm: 2800 } : {}),
         ...(comp.type === 'oscilloscope' ? { meterValue: v1 - v2 } : {}),
         effectiveResistance: r2,
       },

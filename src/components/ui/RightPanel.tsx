@@ -579,6 +579,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     updateComponentProperties,
     toggleSwitch,
     deleteSelected,
+    deleteComponent,
+    setPendingWireFrom,
     updateWireColor,
     updateWireGauge,
     updateWireLength,
@@ -1671,6 +1673,172 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           />
         </div>
+
+        {/* Điều khiển nhanh cho Nút nối dây (wire_junction) */}
+        {selectedComp.type === 'wire_junction' && (
+          <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-2.5 dark:border-sky-900/60 dark:bg-sky-950/30 space-y-2">
+            <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+              <span className="font-semibold text-slate-800 dark:text-slate-100">Tọa độ nút nối</span>
+              <span className="font-mono tabular-nums">
+                ({Math.round(selectedComp.x)}, {Math.round(selectedComp.y)})
+              </span>
+            </div>
+            <p className="text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
+              Kéo thả trực tiếp trên bản vẽ để dời nút nối. Các đoạn dây nối vào sẽ cập nhật mượt mà theo nút.
+            </p>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPendingWireFrom({ componentId: selectedComp.id, pin: 'p' })}
+                className="flex-1 rounded-md border border-sky-500 bg-sky-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-700 cursor-pointer"
+              >
+                Nối dây từ nút này
+              </button>
+              <button
+                type="button"
+                onClick={() => deleteComponent(selectedComp.id)}
+                className="rounded-md border border-red-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-red-600 hover:bg-red-50 dark:border-red-800 dark:bg-slate-900 dark:text-red-400 cursor-pointer"
+              >
+                Xóa nút nối
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Điều khiển cho cảm biến nhiệt ẩm DHT11/DHT22 */}
+        {selectedComp.type === 'dht22' && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40 space-y-2">
+            <div>
+              <div className="flex items-center justify-between text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                <span>Nhiệt độ môi trường</span>
+                <span className="font-mono tabular-nums">{Math.round(props.temperatureC ?? 28)} °C</span>
+              </div>
+              <input
+                type="range"
+                min={-10}
+                max={80}
+                step={1}
+                value={props.temperatureC ?? 28}
+                onChange={(e) =>
+                  updateComponentProperties(selectedComp.id, { temperatureC: Number(e.target.value) }, false)
+                }
+                className="mt-1 w-full accent-sky-600"
+                aria-label="Nhiệt độ DHT22"
+              />
+            </div>
+            <div>
+              <div className="flex items-center justify-between text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                <span>Độ ẩm không khí</span>
+                <span className="font-mono tabular-nums">{Math.round(props.humidityPct ?? 65)} %</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={props.humidityPct ?? 65}
+                onChange={(e) =>
+                  updateComponentProperties(selectedComp.id, { humidityPct: Number(e.target.value) }, false)
+                }
+                className="mt-1 w-full accent-cyan-600"
+                aria-label="Độ ẩm DHT22"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Điều khiển màu đèn báo pha tủ điện */}
+        {selectedComp.type === 'pilot_lamp' && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40 space-y-1.5">
+            <span className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              Màu đèn báo
+            </span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {([
+                { id: 'red', label: 'Đỏ', cls: 'bg-red-500' },
+                { id: 'yellow', label: 'Vàng', cls: 'bg-amber-400' },
+                { id: 'green', label: 'Xanh', cls: 'bg-emerald-500' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => updateComponentProperties(selectedComp.id, { pilotColor: opt.id })}
+                  className={`flex items-center justify-center gap-1.5 rounded-md border py-1.5 text-[11px] font-medium cursor-pointer ${
+                    (props.pilotColor ?? 'green') === opt.id
+                      ? 'border-sky-500 bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                      : 'border-slate-200 bg-transparent text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <span className={`h-2.5 w-2.5 rounded-full ${opt.cls}`} />
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Điều khiển tần số biến tần VFD */}
+        {selectedComp.type === 'vfd_drive' && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-medium text-slate-700 dark:text-slate-200">
+              <span>Tần số ngõ ra VFD</span>
+              <span className="font-mono tabular-nums">{(props.vfdFreqHz ?? 50).toFixed(1)} Hz</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={60}
+              step={0.5}
+              value={props.vfdFreqHz ?? 50}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { vfdFreqHz: Number(e.target.value) }, false)
+              }
+              className="w-full accent-emerald-600"
+              aria-label="Tần số ngõ ra VFD"
+            />
+          </div>
+        )}
+
+        {/* Điều khiển chốt nhấn giữ nút dừng khẩn cấp E-Stop */}
+        {selectedComp.type === 'estop_button' && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-2.5 dark:border-amber-900/60 dark:bg-amber-950/30">
+            <button
+              type="button"
+              onClick={() => toggleSwitch(selectedComp.id)}
+              className={`w-full rounded-md px-3 py-2 text-xs font-semibold text-white cursor-pointer ${
+                props.estopLatched || props.closed === false
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-red-600 hover:bg-red-700'
+              }`}
+            >
+              {props.estopLatched || props.closed === false
+                ? 'Nhả khóa E-Stop (Đóng mạch NC)'
+                : 'Nhấn dừng khẩn cấp (Ngắt mạch NC)'}
+            </button>
+          </div>
+        )}
+
+        {/* Điều khiển công suất máy bơm chìm mini DC */}
+        {selectedComp.type === 'submersible_pump_dc' && (
+          <div className="rounded-lg border border-cyan-200 bg-cyan-50/60 p-2.5 dark:border-cyan-900/60 dark:bg-cyan-950/30 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-medium text-slate-700 dark:text-slate-200">
+              <span>Công suất bơm chìm</span>
+              <span className="font-mono tabular-nums">{Math.round(props.ratedPower ?? 18)} W</span>
+            </div>
+            <input
+              type="range"
+              min={5}
+              max={120}
+              step={1}
+              value={props.ratedPower ?? 18}
+              onChange={(e) =>
+                updateComponentProperties(selectedComp.id, { ratedPower: Number(e.target.value) }, false)
+              }
+              className="w-full accent-cyan-600"
+              aria-label="Công suất bơm chìm mini DC"
+            />
+          </div>
+        )}
 
         {/* PCB Reference Designator controls */}
         {selectedComp.type !== 'wire_junction' && (

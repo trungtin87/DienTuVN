@@ -198,7 +198,8 @@ export function isFluidPin(compType: CircuitComponent['type'], pinId: string): b
   if (
     compType === 'motor_dc' ||
     compType === 'motor_1p' ||
-    compType === 'motor_3p'
+    compType === 'motor_3p' ||
+    compType === 'submersible_pump_dc'
   ) {
     return pinId === 'p_in' || pinId === 'p_out';
   }
@@ -337,14 +338,17 @@ export function solveHydraulics(
     if (
       comp.type === 'motor_dc' ||
       comp.type === 'motor_1p' ||
-      comp.type === 'motor_3p'
+      comp.type === 'motor_3p' ||
+      comp.type === 'submersible_pump_dc'
     ) {
+      const effectiveMotorType =
+        comp.type === 'submersible_pump_dc' ? 'motor_dc' : comp.type;
       const headOut = computeMotorHeadOutput(
-        comp.type,
-        comp.properties.motorHead,
+        effectiveMotorType,
+        comp.type === 'submersible_pump_dc' ? 'pump' : comp.properties.motorHead,
         res.actualRpm ?? 0,
         res.ratedRpm ?? 1450,
-        comp.properties.ratedPower ?? (comp.type === 'motor_dc' ? 12 : 370),
+        comp.properties.ratedPower ?? (effectiveMotorType === 'motor_dc' ? 12 : 370),
         res.status === 'running'
       );
       res.headType = headOut.headType;

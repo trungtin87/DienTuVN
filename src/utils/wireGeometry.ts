@@ -1,4 +1,4 @@
-import { getPinWorldPosition } from '../engine/componentMeta';
+import { COMPONENT_DEFS, getPinWorldPosition } from '../engine/componentMeta';
 import type { CircuitComponent, Wire, WireJunction, WireWaypoint } from '../engine/types';
 
 export interface Point2D {
@@ -18,6 +18,379 @@ export interface AlignmentGuide {
   value: number;
   from: number;
   to: number;
+}
+
+export interface ObstacleRect {
+  id: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+export interface AutoRouteOptions {
+  gridStep?: number;
+  bodyPadding?: number;
+  laneSpacing?: number;
+  bendPenalty?: number;
+  overlapPenalty?: number;
+  proximityPenalty?: number;
+  bodyPenalty?: number;
+  stubLength?: number;
+  maxExpansions?: number;
+}
+
+interface RoutedSegment {
+  wireId: string;
+  a: Point2D;
+  b: Point2D;
+  horiz: boolean;
+}
+
+function getObstacleForComponent(comp: CircuitComponent, pad: number): ObstacleRect | null {
+  if (
+    comp.type === 'breadboard' ||
+    comp.type === 'breadboard_large' ||
+    comp.type === 'wire_junction'
+  ) {
+    return null;
+  }
+  const def = COMPONENT_DEFS[comp.type];
+  if (!def) return null;
+  const swapped = ((comp.rotation % 180) + 180) % 180 === 90;
+  const scale = comp.scale ?? 1;
+  const hw = ((swapped ? def.height : def.width) / 2) * scale + pad;
+  const hh = ((swapped ? def.width : def.height) / 2) * scale + pad;
+  return {
+    id: comp.id,
+    minX: comp.x - hw,
+    maxX: comp.x + hw,
+    minY: comp.y - hh,
+    maxY: comp.y + hh,
+  };
+}
+
+function segmentOverlapPenalty(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  existing: RoutedSegment[],
+  laneSpacing: number,
+  overlapPenalty: number,
+  proximityPenalty: number
+): number {
+  const horiz = Math.abs(ay - by) < 0.5;
+  let penalty = 0;
+  for (const seg of existing) {
+    if (seg.horiz !== horiz) continue;
+    if (horiz) {
+      const minA = Math.min(ax, bx);
+      const maxA = Math.max(ax, bx);
+      const minS = Math.min(seg.a.x, seg.b.x);
+      const maxS = Math.max(seg.a.x, seg.b.x);
+      if (maxA <= minS + 1 || minA >= maxS - 1) continue;
+      const dy = Math.abs(ay - seg.a.y);
+      if (dy < 2) penalty += overlapPenalty;
+      else if (dy < laneSpacing) penalty += proximityPenalty;
+    } else {
+      const minA = Math.min(ay, by);
+      const maxA = Math.max(ay, by);
+      const minS = Math.min(seg.a.y, seg.b.y);
+      const maxS = Math.max(seg.a.y, seg.b.y);
+      if (maxA <= minS + 1 || minA >= maxS - 1) continue;
+      const dx = Math.abs(ax - seg.a.x);
+      if (dx < 2) penalty += overlapPenalty;
+      else if (dx < laneSpacing) penalty += proximityPenalty;
+    }
+  }
+  return penalty;
+}
+
+/**
+ * Thuật toán tự động đi dây trực giao Manhattan A*:
+ * - Vuông góc 90° theo lưới
+ * - Phạt nặng khi đi xuyên thân linh kiện & nhãn chân
+ * - Hạn chế số góc cua (bendPenalty)
+ * - Giãn cách dây song song để không dính/đè lên nhau
+ */
+export function routeWireManhattan(
+  start: { x: number; y: number; dirX: number; dirY: number },
+  end: { x: number; y: number; dirX: number; dirY: number },
+  obstacles: ObstacleRect[],
+  existingSegments: RoutedSegment[] = [],
+  options: AutoRouteOptions = {}
+): Point2D[] {
+  const step = options.gridStep ?? 20;
+  const bendPenalty = options.bendPenalty ?? 42;
+  const bodyPenalty = options.bodyPenalty ?? 650;
+  const overlapPenalty = options.overlapPenalty ?? 120;
+  const proximityPenalty = options.proximityPenalty ?? 26;
+  const laneSpacing = options.laneSpacing ?? 16;
+  const stub = options.stubLength ?? 20;
+  const maxExpansions = options.maxExpansions ?? 1400;
+
+  const snap = (v: number) => Math.round(v / step) * step;
+  const s1: Point2D = {
+    x: snap(start.x + (start.dirX || 0) * stub),
+    y: snap(start.y + (start.dirY || 0) * stub),
+  };
+  const e1: Point2D = {
+    x: snap(end.x + (end.dirX || 0) * stub),
+    y: snap(end.y + (end.dirY || 0) * stub),
+  };
+
+  // Thử đường L/Z trực tiếp trước nếu hoàn toàn thông thoáng & không trùng dây
+  const quickCandidates: Point2D[][] = [];
+  if (Math.abs(s1.x - e1.x) < 1 || Math.abs(s1.y - e1.y) < 1) {
+    quickCandidates.push([{ x: start.x, y: start.y }, s1, e1, { x: end.x, y: end.y }]);
+  } else {
+    const midX = snap((s1.x + e1.x) / 2);
+    const midY = snap((s1.y + e1.y) / 2);
+    quickCandidates.push(
+      [{ x: start.x, y: start.y }, s1, { x: e1.x, y: s1.y }, e1, { x: end.x, y: end.y }],
+      [{ x: start.x, y: start.y }, s1, { x: s1.x, y: e1.y }, e1, { x: end.x, y: end.y }],
+      [{ x: start.x, y: start.y }, s1, { x: midX, y: s1.y }, { x: midX, y: e1.y }, e1, { x: end.x, y: end.y }],
+      [{ x: start.x, y: start.y }, s1, { x: s1.x, y: midY }, { x: e1.x, y: midY }, e1, { x: end.x, y: end.y }]
+    );
+  }
+
+  const hitsRect = (a: Point2D, b: Point2D, r: ObstacleRect): boolean => {
+    const minX = Math.min(a.x, b.x);
+    const maxX = Math.max(a.x, b.x);
+    const minY = Math.min(a.y, b.y);
+    const maxY = Math.max(a.y, b.y);
+    if (Math.abs(a.y - b.y) < 0.8) return a.y > r.minY && a.y < r.maxY && maxX > r.minX && minX < r.maxX;
+    if (Math.abs(a.x - b.x) < 0.8) return a.x > r.minX && a.x < r.maxX && maxY > r.minY && minY < r.maxY;
+    return false;
+  };
+
+  let bestQuick: { pts: Point2D[]; cost: number } | null = null;
+  for (const cand of quickCandidates) {
+    const clean = simplifyOrthogonalPoints(cand);
+    let blocked = false;
+    let cost = 0;
+    for (let i = 0; i < clean.length - 1; i++) {
+      const a = clean[i];
+      const b = clean[i + 1];
+      const len = Math.abs(b.x - a.x) + Math.abs(b.y - a.y);
+      cost += len;
+      if (i > 0) cost += bendPenalty;
+      const isPinStub = clean.length >= 4 && (i === 0 || i === clean.length - 2);
+      if (!isPinStub) {
+        for (const r of obstacles) {
+          if (hitsRect(a, b, r)) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (blocked) break;
+      cost += segmentOverlapPenalty(
+        a.x,
+        a.y,
+        b.x,
+        b.y,
+        existingSegments,
+        laneSpacing,
+        overlapPenalty,
+        proximityPenalty
+      );
+    }
+    if (!blocked && (!bestQuick || cost < bestQuick.cost)) {
+      bestQuick = { pts: clean, cost };
+    }
+  }
+  if (bestQuick && bestQuick.cost < Math.abs(end.x - start.x) + Math.abs(end.y - start.y) + bendPenalty * 3 + 40) {
+    return bestQuick.pts;
+  }
+
+  // Giới hạn hộp tìm kiếm A* quanh điểm đầu/cuối + vật cản lân cận
+  let bMinX = Math.min(start.x, end.x, s1.x, e1.x) - step * 6;
+  let bMaxX = Math.max(start.x, end.x, s1.x, e1.x) + step * 6;
+  let bMinY = Math.min(start.y, end.y, s1.y, e1.y) - step * 6;
+  let bMaxY = Math.max(start.y, end.y, s1.y, e1.y) + step * 6;
+  for (const r of obstacles) {
+    if (r.maxX >= bMinX && r.minX <= bMaxX && r.maxY >= bMinY && r.minY <= bMaxY) {
+      bMinX = Math.min(bMinX, snap(r.minX) - step * 2);
+      bMaxX = Math.max(bMaxX, snap(r.maxX) + step * 2);
+      bMinY = Math.min(bMinY, snap(r.minY) - step * 2);
+      bMaxY = Math.max(bMaxY, snap(r.maxY) + step * 2);
+    }
+  }
+
+  type AStarNode = { key: string; x: number; y: number; dir: number; g: number; f: number; parent: string | null };
+  const dirs = [
+    { dx: step, dy: 0 },
+    { dx: -step, dy: 0 },
+    { dx: 0, dy: step },
+    { dx: 0, dy: -step },
+  ];
+  const makeKey = (x: number, y: number, d: number) => `${x},${y},${d}`;
+  const heur = (x: number, y: number) => Math.abs(e1.x - x) + Math.abs(e1.y - y);
+
+  const open: AStarNode[] = [];
+  const bestG = new Map<string, number>();
+  const nodes = new Map<string, AStarNode>();
+  const startNode: AStarNode = {
+    key: makeKey(s1.x, s1.y, -1),
+    x: s1.x,
+    y: s1.y,
+    dir: -1,
+    g: 0,
+    f: heur(s1.x, s1.y),
+    parent: null,
+  };
+  open.push(startNode);
+  bestG.set(startNode.key, 0);
+  nodes.set(startNode.key, startNode);
+
+  let goalKey: string | null = null;
+  let expansions = 0;
+
+  while (open.length > 0 && expansions < maxExpansions) {
+    let bestIdx = 0;
+    for (let i = 1; i < open.length; i++) {
+      if (open[i].f < open[bestIdx].f) bestIdx = i;
+    }
+    const cur = open.splice(bestIdx, 1)[0];
+    if (cur.x === e1.x && cur.y === e1.y) {
+      goalKey = cur.key;
+      break;
+    }
+    expansions += 1;
+
+    for (let dIdx = 0; dIdx < 4; dIdx++) {
+      const nx = cur.x + dirs[dIdx].dx;
+      const ny = cur.y + dirs[dIdx].dy;
+      if (nx < bMinX || nx > bMaxX || ny < bMinY || ny > bMaxY) continue;
+      if (cur.dir !== -1 && Math.floor(cur.dir / 2) === Math.floor(dIdx / 2) && cur.dir !== dIdx) {
+        continue; // Không quay đầu 180°
+      }
+
+      let edgeCost = step;
+      if (cur.dir !== -1 && cur.dir !== dIdx) edgeCost += bendPenalty;
+
+      const aPt = { x: cur.x, y: cur.y };
+      const bPt = { x: nx, y: ny };
+      for (const r of obstacles) {
+        if (hitsRect(aPt, bPt, r)) {
+          edgeCost += bodyPenalty;
+        }
+      }
+      edgeCost += segmentOverlapPenalty(
+        cur.x,
+        cur.y,
+        nx,
+        ny,
+        existingSegments,
+        laneSpacing,
+        overlapPenalty,
+        proximityPenalty
+      );
+
+      const ng = cur.g + edgeCost;
+      const nKey = makeKey(nx, ny, dIdx);
+      const prevG = bestG.get(nKey);
+      if (prevG === undefined || ng < prevG) {
+        bestG.set(nKey, ng);
+        const node: AStarNode = {
+          key: nKey,
+          x: nx,
+          y: ny,
+          dir: dIdx,
+          g: ng,
+          f: ng + heur(nx, ny),
+          parent: cur.key,
+        };
+        nodes.set(nKey, node);
+        open.push(node);
+      }
+    }
+  }
+
+  if (goalKey) {
+    const rev: Point2D[] = [{ x: end.x, y: end.y }];
+    let curKey: string | null = goalKey;
+    while (curKey) {
+      const n = nodes.get(curKey);
+      if (!n) break;
+      rev.push({ x: n.x, y: n.y });
+      curKey = n.parent;
+    }
+    rev.push({ x: start.x, y: start.y });
+    rev.reverse();
+    return simplifyOrthogonalPoints(rev);
+  }
+
+  return bestQuick ? bestQuick.pts : buildAutoOrthogonalPoints(start, end);
+}
+
+/**
+ * Tính đường polyline cho toàn bộ danh sách dây dẫn:
+ * - Khi autoRouteEnabled = false: TUYỆT ĐỐI giữ nguyên 100% waypoints người dùng đặt và không chạy A*.
+ * - Khi autoRouteEnabled = true: dây có waypoints tay vẫn giữ nguyên; dây tự động dùng A* né linh kiện & giãn cách dây song song.
+ */
+export function computeAllWirePolylines(
+  wires: Wire[],
+  componentsById: Record<string, CircuitComponent>,
+  autoRouteEnabled: boolean
+): Record<string, Point2D[]> {
+  const polylineMap: Record<string, Point2D[]> = {};
+  if (!autoRouteEnabled) {
+    for (const w of wires) {
+      polylineMap[w.id] = getWirePolylinePoints(w, componentsById);
+    }
+    return polylineMap;
+  }
+
+  const allObstacles: ObstacleRect[] = [];
+  for (const c of Object.values(componentsById)) {
+    const ob = getObstacleForComponent(c, 10);
+    if (ob) allObstacles.push(ob);
+  }
+
+  const occupied: RoutedSegment[] = [];
+  const registerPolyline = (wireId: string, pts: Point2D[]) => {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const horiz = Math.abs(a.y - b.y) < 0.8;
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 2) continue;
+      occupied.push({ wireId, a, b, horiz });
+    }
+  };
+
+  // Ưu tiên giữ nguyên dây có waypoints do người dùng đặt tay trước để dây tự động né chúng
+  for (const w of wires) {
+    if (w.waypoints && w.waypoints.length > 0) {
+      const pts = getWirePolylinePoints(w, componentsById);
+      polylineMap[w.id] = pts;
+      registerPolyline(w.id, pts);
+    }
+  }
+
+  // Các dây còn lại chạy Manhattan A* lần lượt
+  for (const w of wires) {
+    if (polylineMap[w.id]) continue;
+    const fromComp = componentsById[w.from.componentId];
+    const toComp = componentsById[w.to.componentId];
+    if (!fromComp || !toComp) {
+      polylineMap[w.id] = [];
+      continue;
+    }
+    const start = getPinWorldPosition(fromComp, w.from.pin);
+    const end = getPinWorldPosition(toComp, w.to.pin);
+    if (!start || !end) {
+      polylineMap[w.id] = [];
+      continue;
+    }
+    const pts = routeWireManhattan(start, end, allObstacles, occupied);
+    polylineMap[w.id] = pts;
+    registerPolyline(w.id, pts);
+  }
+
+  return polylineMap;
 }
 
 /**

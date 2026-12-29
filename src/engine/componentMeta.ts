@@ -1,4 +1,5 @@
 import { CATALOG_COMPONENT_DEFS } from './componentMetaCatalog';
+import { EXTENDED_COMPONENT_DEFS } from './componentMetaExtensions';
 import { EXTRA_COMPONENT_DEFS } from './componentMetaExtra';
 import type {
   CircuitComponent,
@@ -139,6 +140,7 @@ export function getBreadboardInternalGroups(): string[][] {
 export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
   ...EXTRA_COMPONENT_DEFS,
   ...CATALOG_COMPONENT_DEFS,
+  ...EXTENDED_COMPONENT_DEFS,
   // ===== CƠ BẢN & NGUỒN DC =====
   battery_9v: {
     type: 'battery_9v',
@@ -758,7 +760,7 @@ export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
     function: 'Tạo từ trường quay từ 3 pha lệch nhau 120° giúp sinh mô-men quay mạnh, hiệu suất cao và phát hiện mất pha.',
     application: 'Băng chuyền nhà máy, máy tiện, máy nén khí, bơm chữa cháy công suất lớn.',
     safetyNote: 'Tuyệt đối tránh chạy mất 1 pha (lệch pha quá lớn sẽ cháy cuộn dây). Luôn bảo vệ qua CB 3P & Contactor.',
-    keywords: ['dong co', 'motor', '3 pha', '380v', 'cong nghiep', 'uvw'],
+    keywords: ['dong co', 'motor', '3 pha', '380v', 'cong nghiep', 'uvw', 'may bom'],
     category: 'ac_loads',
     width: 112,
     height: 112,
@@ -1116,6 +1118,8 @@ export const PALETTE_GROUPS: Array<{
       'diode_zener',
       'diode_schottky',
       'inductor',
+      'crystal',
+      'varistor_mov',
       'wire_junction',
     ],
   },
@@ -1138,6 +1142,7 @@ export const PALETTE_GROUPS: Array<{
       'soil_moisture_sensor',
       'tmp36',
       'ntc',
+      'dht22',
       'ultrasonic',
     ],
   },
@@ -1158,6 +1163,7 @@ export const PALETTE_GROUPS: Array<{
       'led_7seg',
       'led_matrix_custom',
       'lcd_16x2',
+      'oled_ssd1306',
     ],
   },
   {
@@ -1186,6 +1192,7 @@ export const PALETTE_GROUPS: Array<{
     items: [
       'mcu',
       'arduino_uno',
+      'esp32',
       'plc_unit',
       'multimeter',
       'oscilloscope',
@@ -1206,6 +1213,9 @@ export const PALETTE_GROUPS: Array<{
       'reg_78xx',
       'reg_3v3',
       'ic_555',
+      'opamp_lm358',
+      'comparator_lm393',
+      'driver_l298n',
     ],
   },
   {
@@ -1218,6 +1228,9 @@ export const PALETTE_GROUPS: Array<{
       'logic_nand',
       'logic_nor',
       'logic_xor',
+      'ic_74hc595',
+      'ic_cd4017',
+      'ic_cd4511',
     ],
   },
   {
@@ -1240,6 +1253,9 @@ export const PALETTE_GROUPS: Array<{
       'ac_lamp',
       'motor_1p',
       'motor_3p',
+      'estop_button',
+      'pilot_lamp',
+      'vfd_drive',
       'rf_tx',
       'rf_rx',
       'ground_pe',
@@ -1254,6 +1270,7 @@ export const PALETTE_GROUPS: Array<{
       'solenoid_valve',
       'sprinkler_valve',
       'float_switch',
+      'submersible_pump_dc',
     ],
   },
 ];
@@ -1372,10 +1389,26 @@ export function formatResistance(ohms: number): string {
 }
 
 export function formatCurrent(amps: number): string {
+  if (!Number.isFinite(amps)) return '0.0 mA';
   const abs = Math.abs(amps);
   if (abs < 1e-6) return '0.0 mA';
-  if (abs >= 1) return `${amps.toFixed(2)} A`;
-  return `${(amps * 1000).toFixed(1)} mA`;
+  if (abs >= 1) {
+    const rounded = Math.abs(Number(amps.toFixed(2))) < 1e-9 ? 0 : amps;
+    return `${rounded.toFixed(2)} A`;
+  }
+  const mA = amps * 1000;
+  const absMa = Math.abs(mA);
+  if (absMa >= 0.1) {
+    const rounded = Math.abs(Number(mA.toFixed(1))) < 1e-9 ? 0 : mA;
+    return `${rounded.toFixed(1)} mA`;
+  }
+  if (absMa >= 0.01) {
+    const rounded = Math.abs(Number(mA.toFixed(2))) < 1e-9 ? 0 : mA;
+    return `${rounded.toFixed(2)} mA`;
+  }
+  const uA = amps * 1_000_000;
+  const roundedUa = Math.abs(Number(uA.toFixed(1))) < 1e-9 ? 0 : uA;
+  return `${roundedUa.toFixed(1)} µA`;
 }
 
 export function formatVoltage(volts: number): string {

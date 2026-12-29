@@ -93,6 +93,21 @@ const PCB_PREFIX_MAP: Partial<Record<ComponentType, string>> = {
   wire_junction: 'J',
   ground_pe: 'PE',
   plc_unit: 'PLC',
+  esp32: 'U',
+  oled_ssd1306: 'OLED',
+  opamp_lm358: 'U',
+  comparator_lm393: 'U',
+  ic_74hc595: 'U',
+  ic_cd4017: 'U',
+  ic_cd4511: 'U',
+  driver_l298n: 'U',
+  dht22: 'SN',
+  crystal: 'Y',
+  varistor_mov: 'MOV',
+  estop_button: 'ES',
+  pilot_lamp: 'HL',
+  vfd_drive: 'VFD',
+  submersible_pump_dc: 'P',
 };
 
 export function getDesignatorPrefix(type: ComponentType): string {

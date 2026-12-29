@@ -13,6 +13,7 @@ import {
   PanelRightOpen,
   Play,
   Redo2,
+  Route,
   Search,
   Square,
   Sun,
@@ -49,10 +50,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     theme,
     gridMode,
     snapToGridEnabled,
+    autoRouteEnabled,
     textPlacementMode,
     setProjectName,
     setGridMode,
     setSnapToGridEnabled,
+    setAutoRouteEnabled,
     setTextPlacementMode,
     toggleSimulation,
     toggleCodeDrawer,
@@ -232,6 +235,27 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             <Magnet className="h-3.5 w-3.5" />
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setAutoRouteEnabled(!autoRouteEnabled)}
+          aria-pressed={autoRouteEnabled}
+          aria-label={`Tự động đi dây: ${autoRouteEnabled ? 'BẬT' : 'TẮT'}`}
+          title={
+            autoRouteEnabled
+              ? 'Tự động đi dây đang BẬT — nhấn để khóa hoàn toàn tọa độ dây khi kéo thả'
+              : 'Tự động đi dây đang TẮT — mọi điểm uốn dây được giữ nguyên 100%'
+          }
+          className={`hidden lg:inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+            autoRouteEnabled
+              ? 'border-sky-600 bg-sky-50 text-sky-700 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+              : 'border-amber-500 bg-amber-50 text-amber-800 dark:border-amber-500/70 dark:bg-amber-950/50 dark:text-amber-300'
+          }`}
+        >
+          <Route className="h-3.5 w-3.5" />
+          <span className="hidden xl:inline">Đi dây:</span>
+          <span className="font-bold">{autoRouteEnabled ? 'BẬT' : 'TẮT'}</span>
+        </button>
 
         <button
           type="button"
@@ -529,6 +553,26 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                       }`}
                     >
                       {snapToGridEnabled ? 'Bật' : 'Tắt'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAutoRouteEnabled(!autoRouteEnabled)}
+                    aria-pressed={autoRouteEnabled}
+                    className="flex min-h-[36px] w-full items-center justify-between rounded-md px-1.5 text-xs text-slate-700 hover:bg-white/70 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Route className="h-3.5 w-3.5 text-slate-500" />
+                      Tự động đi dây
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold ${
+                        autoRouteEnabled
+                          ? 'text-sky-600 dark:text-sky-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {autoRouteEnabled ? 'BẬT' : 'TẮT'}
                     </span>
                   </button>
                 </div>

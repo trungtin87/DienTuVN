@@ -6,6 +6,7 @@ import type {
   ComponentSimulationResult,
   ComponentType,
 } from '../../engine/types';
+import { EXTENDED_MINI_ICONS, ExtendedPartSymbol } from './ExtendedPartSymbol';
 
 interface CatalogPartSymbolProps {
   component: CircuitComponent;
@@ -505,7 +506,14 @@ export const CatalogPartSymbol: React.FC<CatalogPartSymbolProps> = ({
       );
 
     default:
-      return null;
+      return (
+        <ExtendedPartSymbol
+          component={component}
+          simResult={simResult}
+          isSimulating={isSimulating}
+          onToggleSwitch={onToggleSwitch}
+        />
+      );
   }
 };
 
@@ -562,6 +570,7 @@ export const CatalogMiniPartIcon: React.FC<{ type: ComponentType }> = ({ type })
     oscilloscope: { bg: '#0f172a', fg: '#4ade80', lbl: 'OSC' },
     mosfet_p: { bg: '#0f172a', fg: '#c4b5fd', lbl: 'MP' },
     reg_3v3: { bg: '#0f172a', fg: '#38bdf8', lbl: '3.3V' },
+    ...EXTENDED_MINI_ICONS,
   };
   const info = colorMap[type];
   if (!info) return null;

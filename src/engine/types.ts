@@ -106,7 +106,23 @@ export type ComponentType =
   | 'float_switch'
   // Grounding & Industrial PLC
   | 'ground_pe'
-  | 'plc_unit';
+  | 'plc_unit'
+  // Extended MCU, ICs, Sensors, Protection, Industrial & Water (V2)
+  | 'esp32'
+  | 'oled_ssd1306'
+  | 'opamp_lm358'
+  | 'comparator_lm393'
+  | 'ic_74hc595'
+  | 'ic_cd4017'
+  | 'ic_cd4511'
+  | 'driver_l298n'
+  | 'dht22'
+  | 'crystal'
+  | 'varistor_mov'
+  | 'estop_button'
+  | 'pilot_lamp'
+  | 'vfd_drive'
+  | 'submersible_pump_dc';
 
 export type LedColor = 'red' | 'green' | 'blue' | 'yellow';
 
@@ -329,6 +345,14 @@ export interface CircuitComponentProperties {
   designatorColor?: string;
   /** Cỡ chữ của nhãn ký hiệu PCB (8..28px) */
   designatorSize?: number;
+  /** Độ ẩm môi trường cho cảm biến DHT11/DHT22 (0..100%) */
+  humidityPct?: number;
+  /** Màu đèn báo pha / trạng thái tủ điện ('red' | 'yellow' | 'green') */
+  pilotColor?: 'red' | 'yellow' | 'green';
+  /** Tần số ngõ ra biến tần VFD (0..60 Hz) */
+  vfdFreqHz?: number;
+  /** Trạng thái nhấn giữ của nút dừng khẩn cấp E-Stop */
+  estopLatched?: boolean;
   /** Hiển thị hoặc ẩn nhãn ký hiệu PCB (mặc định true) */
   designatorVisible?: boolean;
 }

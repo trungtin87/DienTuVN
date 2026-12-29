@@ -211,12 +211,80 @@ export function loadSavedGroups(): SavedComponentGroup[] {
   }
 }
 
+const AUTO_ROUTE_KEY = 'mach_ky_auto_route_v1';
+
+export function loadAutoRouteFromStorage(): boolean {
+  try {
+    const val = localStorage.getItem(AUTO_ROUTE_KEY);
+    if (val === 'false') return false;
+    if (val === 'true') return true;
+  } catch {
+    // Bỏ qua lỗi trình duyệt riêng tư
+  }
+  return true;
+}
+
+export function saveAutoRouteToStorage(enabled: boolean): void {
+  try {
+    localStorage.setItem(AUTO_ROUTE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Bỏ qua lỗi đầy bộ nhớ
+  }
+}
+
 export function saveSavedGroups(groups: SavedComponentGroup[]): void {
   try {
     localStorage.setItem(GROUPS_KEY, JSON.stringify(groups));
   } catch {
     // Bỏ qua lỗi đầy bộ nhớ hoặc chế độ ẩn danh
   }
+}
+
+/**
+ * Đồng bộ lại các bản lưu cũ bị thiếu dây/linh kiện trong thư viện cục bộ
+ * nếu tên trùng với mạch mẫu chuẩn (ví dụ: mach_den_tu_dong_ldr_npn bản cũ 3 LK · 0 dây).
+ */
+export function syncOutdatedPresetGroups(
+  groups: SavedComponentGroup[],
+  presets: Array<{ id: string; name: string; project: CircuitProject }>
+): { groups: SavedComponentGroup[]; changed: boolean } {
+  let changed = false;
+  const presetByKey = new Map<string, CircuitProject>();
+  for (const p of presets) {
+    presetByKey.set(p.project.project_name.trim().toLowerCase(), p.project);
+    presetByKey.set(p.name.trim().toLowerCase(), p.project);
+  }
+  const next = groups.map((g) => {
+    const key = g.name.trim().toLowerCase();
+    const matched = presetByKey.get(key);
+    if (!matched) return g;
+    const isStaleStub =
+      g.components.length < matched.components.length &&
+      g.wires.length === 0 &&
+      matched.wires.length > 0;
+    if (!isStaleStub) return g;
+    changed = true;
+    const xs = matched.components.map((c) => c.x);
+    const ys = matched.components.map((c) => c.y);
+    const minX = Math.min(...xs);
+    const minY = Math.min(...ys);
+    return {
+      ...g,
+      components: matched.components.map((c) => ({
+        ...c,
+        x: c.x - minX,
+        y: c.y - minY,
+        properties: { ...c.properties },
+      })),
+      wires: matched.wires.map((w) => ({
+        ...w,
+        from: { ...w.from },
+        to: { ...w.to },
+        ...(w.waypoints ? { waypoints: w.waypoints.map((pt) => ({ ...pt })) } : {}),
+      })),
+    };
+  });
+  return { groups: next, changed };
 }
 
 export function parseGroupJson(raw: string): SavedComponentGroup | null {

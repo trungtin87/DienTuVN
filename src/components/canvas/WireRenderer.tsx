@@ -372,10 +372,15 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
     ? Math.max(6, Math.min(13, (wire.pipeDiameterMm ?? 25) * 0.24))
     : 0;
 
-  // Tốc độ dòng chảy tỷ lệ cường độ dòng điện hoặc lưu lượng ống nước
+  // Tốc độ và độ rõ dòng chảy tỷ lệ theo cường độ dòng điện (thang log để dòng nhỏ µA/mA vẫn hiển thị mượt)
+  const absCurrent = Math.abs(current);
+  const currentLogNorm = isPipe
+    ? 1
+    : Math.max(0, Math.min(1, (Math.log10(Math.max(1e-6, absCurrent)) + 6) / 5.5));
   const durationSec = isPipe
     ? Math.max(0.35, Math.min(1.6, 1200 / Math.max(100, simResult?.flowRateLph ?? 200)))
-    : Math.max(0.28, Math.min(1.6, 0.018 / Math.max(0.005, Math.abs(current))));
+    : Math.max(0.28, Math.min(2.8, 2.8 - currentLogNorm * 2.48));
+  const flowOpacity = isPipe ? 1 : 0.45 + currentLogNorm * 0.55;
   const reverse = !isPipe && current < 0;
 
   // Midpoint anchors for quick click-and-drag bend insertion when selected
@@ -605,12 +610,13 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
           d={d}
           fill="none"
           stroke="#fb923c"
+          strokeOpacity={flowOpacity}
           strokeWidth={4}
           strokeDasharray="6 10"
           strokeLinecap="round"
           strokeLinejoin="round"
           className="wire-ac-flow pointer-events-none"
-          style={{ animationDuration: '0.65s' }}
+          style={{ animationDuration: `${Math.max(0.4, Math.min(1.8, durationSec * 0.7)).toFixed(2)}s` }}
         />
       )}
       {isActive && !isPipe && !simResult?.isAc && (
@@ -618,13 +624,14 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
           d={d}
           fill="none"
           stroke="#fef08a"
+          strokeOpacity={flowOpacity}
           strokeWidth={4}
           strokeDasharray="3 21"
           strokeLinecap="round"
           strokeLinejoin="round"
           className="wire-current-flow pointer-events-none"
           style={{
-            animationDuration: `${durationSec}s`,
+            animationDuration: `${durationSec.toFixed(2)}s`,
             animationDirection: reverse ? 'reverse' : 'normal',
           }}
         />

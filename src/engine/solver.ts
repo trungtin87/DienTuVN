@@ -60,6 +60,7 @@ const V_LOGIC_HIGH = 5.0;
 const V_BJT_BE_ON = 0.65;
 const V_BJT_CE_SAT = 0.2;
 const CURRENT_DISPLAY_EPS = 1e-5;
+const WIRE_ANIM_EPS = 1e-6;
 const SHORT_CIRCUIT_AMPS = 2.0;
 
 const MCU_DIGITAL_PINS: McuDigitalPin[] = ['d2', 'd3', 'd4', 'd5'];
@@ -242,7 +243,7 @@ function computeWireCurrents(
   for (const wire of wires) {
     const wr = results[wire.id];
     if (wr) {
-      wr.active = Math.abs(wr.current) >= CURRENT_DISPLAY_EPS;
+      wr.active = Math.abs(wr.current) >= WIRE_ANIM_EPS;
     }
   }
 
@@ -3402,7 +3403,7 @@ export function solveCircuitSinglePass(
         const kFrom = getPinKey(w.from.componentId, w.from.pin);
         if (existing) {
           existing.isAc = true;
-          if (iAc > 0.005) {
+          if (iAc >= WIRE_ANIM_EPS) {
             existing.current = iAc;
             existing.active = true;
             existing.voltage = ac.pinRmsVoltages[kFrom] ?? existing.voltage;
