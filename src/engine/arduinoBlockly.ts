@@ -1,6 +1,11 @@
 import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
-import { ensureBlocklyLocale } from './blocklyLocale';
+import { ensureBlocklyLocale, type BlocklyLang } from './blocklyLocale';
+import {
+  ARDUINO_BLOCK_EN,
+  ARDUINO_CATEGORY_NAMES_EN,
+  localizeBlockDefinitions,
+} from './blocklyI18n';
 import { DEFAULT_BLINK_BLOCKLY_STATE, type BlocklyJsonBlock, type BlocklyWorkspaceJson } from './blocklyRuntime';
 
 export { DEFAULT_BLINK_BLOCKLY_STATE };
@@ -53,18 +58,17 @@ const ARDUINO_TYPES: Array<[string, string]> = [
   ['char', 'char'],
 ];
 
-let arduinoBlocksRegistered = false;
+let lastArduinoLang: BlocklyLang | null = null;
 
 /**
- * Đăng ký toàn bộ khối lệnh Blockly chuẩn Arduino C++ (8 nhóm danh mục).
+ * Đăng ký toàn bộ khối lệnh Blockly chuẩn Arduino C++ (8 nhóm danh mục) theo ngôn ngữ vi/en.
  */
-export function registerArduinoBlocks(): void {
-  if (arduinoBlocksRegistered) return;
-  arduinoBlocksRegistered = true;
+export function registerArduinoBlocks(lang: BlocklyLang = 'vi'): void {
+  ensureBlocklyLocale(lang);
+  if (lastArduinoLang === lang) return;
+  lastArduinoLang = lang;
 
-  ensureBlocklyLocale();
-
-  Blockly.defineBlocksWithJsonArray([
+  const blockDefs: Record<string, unknown>[] = [
     // ===== 1. CẤU TRÚC & ĐIỀU KHIỂN =====
     {
       type: 'mcu_on_start',
@@ -875,7 +879,10 @@ export function registerArduinoBlocks(): void {
       tooltip: 'Bật/tắt 1 điểm ảnh trên ma trận LED.',
       helpUrl: '',
     },
-  ]);
+  ];
+  Blockly.defineBlocksWithJsonArray(
+    localizeBlockDefinitions(blockDefs, lang, ARDUINO_BLOCK_EN)
+  );
 }
 
 /**
@@ -1118,6 +1125,18 @@ export const ARDUINO_TOOLBOX_CONFIG = {
     },
   ],
 };
+
+/** Trả về cấu hình Toolbox Arduino đã dịch tên danh mục sang tiếng Việt hoặc tiếng Anh */
+export function getArduinoToolboxConfig(lang: BlocklyLang = 'vi') {
+  if (lang !== 'en') return ARDUINO_TOOLBOX_CONFIG;
+  return {
+    ...ARDUINO_TOOLBOX_CONFIG,
+    contents: ARDUINO_TOOLBOX_CONFIG.contents.map((cat) => ({
+      ...cat,
+      name: ARDUINO_CATEGORY_NAMES_EN[cat.name] ?? cat.name,
+    })),
+  };
+}
 
 // ===== GENERATOR CHUYỂN ĐỔI 1-CHIỀU BLOCKLY JSON -> ARDUINO C++ =====
 

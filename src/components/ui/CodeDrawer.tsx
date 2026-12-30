@@ -8,6 +8,7 @@ import {
   SENSOR_LCD_BLOCKLY_STATE,
   SERVO_SWEEP_BLOCKLY_STATE,
   generateArduinoCppFromBlockly,
+  getArduinoToolboxConfig,
   registerArduinoBlocks,
 } from '../../engine/arduinoBlockly';
 import { isProgrammableChip, useCircuitStore } from '../../store/useCircuitStore';
@@ -151,10 +152,10 @@ export const CodeDrawer: React.FC = () => {
 
   useEffect(() => {
     if (!codeDrawerOpen || !containerRef.current) return;
-    registerArduinoBlocks();
+    registerArduinoBlocks(language);
 
     const ws = Blockly.inject(containerRef.current, {
-      toolbox: ARDUINO_TOOLBOX_CONFIG,
+      toolbox: getArduinoToolboxConfig(language) ?? ARDUINO_TOOLBOX_CONFIG,
       horizontalLayout: isCompact,
       toolboxPosition: 'start',
       theme: theme === 'dark' ? DARK_THEME : LIGHT_THEME,
@@ -241,9 +242,9 @@ export const CodeDrawer: React.FC = () => {
       ws.dispose();
       workspaceRef.current = null;
     };
-    // Chỉ khởi tạo lại khi mở ngăn, đổi giao diện, đổi chip hoặc vượt ngưỡng mobile/desktop
+    // Chỉ khởi tạo lại khi mở ngăn, đổi giao diện, đổi ngôn ngữ, đổi chip hoặc vượt ngưỡng mobile/desktop
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codeDrawerOpen, theme, activeChip?.id, isCompact]);
+  }, [codeDrawerOpen, theme, language, activeChip?.id, isCompact]);
 
   useEffect(() => {
     if (!activeMcuId && programmableChips[0]) setActiveMcuId(programmableChips[0].id);

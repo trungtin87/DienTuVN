@@ -1,7 +1,13 @@
 import * as Blockly from 'blockly/core';
-import { ensureBlocklyLocale } from './blocklyLocale';
+import { ensureBlocklyLocale, type BlocklyLang } from './blocklyLocale';
+import {
+  PLC_BLOCK_EN,
+  PLC_CATEGORY_NAMES_EN,
+  PLC_IO_LABEL_EN,
+  localizeBlockDefinitions,
+} from './blocklyI18n';
 
-let plcBlocksRegistered = false;
+let lastPlcLang: BlocklyLang | null = null;
 
 const PLC_IO_OPTIONS: [string, string][] = [
   ['%IX0.0 (Start)', '%IX0.0'],
@@ -28,12 +34,12 @@ const PLC_OUT_OPTIONS: [string, string][] = [
   ['%MX0.1 (Cờ trung gian M1)', '%MX0.1'],
 ];
 
-export function registerPlcBlocks(): void {
-  ensureBlocklyLocale();
-  if (plcBlocksRegistered) return;
-  plcBlocksRegistered = true;
+export function registerPlcBlocks(lang: BlocklyLang = 'vi'): void {
+  ensureBlocklyLocale(lang);
+  if (lastPlcLang === lang) return;
+  lastPlcLang = lang;
 
-  Blockly.defineBlocksWithJsonArray([
+  const blockDefs: Record<string, unknown>[] = [
     {
       type: 'plc_program',
       message0: 'CHƯƠNG TRÌNH PLC %1 %2 %3',
@@ -158,10 +164,13 @@ export function registerPlcBlocks(): void {
       colour: '#9333ea',
       tooltip: 'Bộ đếm tiến CTU (IEC 61131-3)',
     },
-  ]);
+  ];
+  Blockly.defineBlocksWithJsonArray(
+    localizeBlockDefinitions(blockDefs, lang, PLC_BLOCK_EN, PLC_IO_LABEL_EN)
+  );
 }
 
-export const PLC_TOOLBOX_CONFIG: Blockly.utils.toolbox.ToolboxDefinition = {
+export const PLC_TOOLBOX_CONFIG: Blockly.utils.toolbox.ToolboxInfo = {
   kind: 'categoryToolbox',
   contents: [
     {
@@ -204,6 +213,25 @@ export const PLC_TOOLBOX_CONFIG: Blockly.utils.toolbox.ToolboxDefinition = {
     },
   ],
 };
+
+/** Trả về cấu hình Toolbox PLC đã dịch tên danh mục sang tiếng Việt hoặc tiếng Anh */
+export function getPlcToolboxConfig(
+  lang: BlocklyLang = 'vi'
+): Blockly.utils.toolbox.ToolboxInfo {
+  if (lang !== 'en') return PLC_TOOLBOX_CONFIG;
+  return {
+    ...PLC_TOOLBOX_CONFIG,
+    contents: PLC_TOOLBOX_CONFIG.contents.map((cat) => {
+      if (cat.kind === 'category' && 'name' in cat) {
+        return {
+          ...cat,
+          name: PLC_CATEGORY_NAMES_EN[cat.name] ?? cat.name,
+        };
+      }
+      return cat;
+    }),
+  };
+}
 
 /** Mẫu 1: Mạch khởi động tự giữ Start / Stop cho Động cơ hoặc Bơm */
 export const DEFAULT_PLC_START_STOP_STATE: Record<string, unknown> = {

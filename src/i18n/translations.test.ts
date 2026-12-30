@@ -4,6 +4,9 @@ import { COMPONENT_DEFS, PALETTE_GROUPS } from '../engine/componentMeta';
 import { CIRCUIT_PRESETS } from '../engine/presets';
 import { PRESET_TEXT_EN, getPresetDescription, getPresetName } from './presetTranslations';
 import { getComponentWikiGuide } from './wikiGuides';
+import { getArduinoToolboxConfig } from '../engine/arduinoBlockly';
+import { getPlcToolboxConfig } from '../engine/plcBlockly';
+import { ARDUINO_BLOCK_EN, PLC_BLOCK_EN, PLC_IO_LABEL_EN, localizeBlockDefinitions } from '../engine/blocklyI18n';
 import {
   CATEGORY_TITLES_EN,
   COMPONENT_SHORT_NAMES_EN,
@@ -61,7 +64,57 @@ test('i18n: tat ca mach mau CIRCUIT_PRESETS deu co ban dich tieng Anh', () => {
   }
 });
 
-test('wiki: tat ca 124 linh kien deu co cam nang chi tiet song ngu cho nguoi moi', () => {
+test('blockly i18n: danh muc toolbox Arduino va PLC chuyen hoan toan sang tieng Anh', () => {
+  const vnAccentRe = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+  const ardEn = getArduinoToolboxConfig('en');
+  const ardCategories = ardEn.contents.filter((c) => c.kind === 'category');
+  assert.ok(ardCategories.length >= 8);
+  for (const cat of ardCategories) {
+    assert.equal(vnAccentRe.test(cat.name), false, `Danh mục Arduino còn dấu tiếng Việt: ${cat.name}`);
+  }
+  const plcEn = getPlcToolboxConfig('en');
+  const plcCategories = plcEn.contents.filter((c) => c.kind === 'category' && 'name' in c);
+  assert.ok(plcCategories.length >= 4);
+  for (const cat of plcCategories) {
+    if ('name' in cat) {
+      assert.equal(vnAccentRe.test(cat.name), false, `Danh mục PLC còn dấu tiếng Việt: ${cat.name}`);
+    }
+  }
+});
+
+test('blockly i18n: localizeBlockDefinitions dich nhan nhung giu nguyen gia tri noi bo', () => {
+  const sampleArduino = [
+    { type: 'mcu_on_start', message0: 'Khi bắt đầu (setup) %1 %2', tooltip: 'Khởi tạo' },
+    { type: 'mcu_forever', message0: 'Lặp mãi mãi (loop) %1 %2', tooltip: 'Lặp' },
+  ];
+  const localizedArd = localizeBlockDefinitions(sampleArduino, 'en', ARDUINO_BLOCK_EN);
+  assert.equal(localizedArd[0].message0, 'On start (setup) %1 %2');
+  assert.equal(localizedArd[1].message0, 'Forever (loop) %1 %2');
+
+  const samplePlc = [
+    {
+      type: 'plc_coil',
+      message0: 'Cuộn dây %1',
+      args0: [
+        {
+          type: 'field_dropdown',
+          name: 'ADDR',
+          options: [
+            ['Ngõ ra Q0.0', '%QX0.0'],
+            ['Ngõ ra Q0.1', '%QX0.1'],
+          ],
+        },
+      ],
+    },
+  ];
+  const localizedPlc = localizeBlockDefinitions(samplePlc, 'en', PLC_BLOCK_EN, PLC_IO_LABEL_EN);
+  assert.equal(localizedPlc[0].message0, PLC_BLOCK_EN.plc_coil.message0);
+  const args = localizedPlc[0].args0 as Array<{ options: string[][] }>;
+  assert.equal(args[0].options[0][0], PLC_IO_LABEL_EN['%QX0.0']);
+  assert.equal(args[0].options[0][1], '%QX0.0');
+});
+
+test('wiki: tat ca linh kien deu co cam nang chi tiet song ngu va 23 linh kien nang cao co bai viet rieng', () => {
   for (const def of Object.values(COMPONENT_DEFS)) {
     for (const lang of ['vi', 'en'] as const) {
       const guide = getComponentWikiGuide(def, lang);
@@ -71,5 +124,39 @@ test('wiki: tat ca 124 linh kien deu co cam nang chi tiet song ngu cho nguoi moi
       assert.ok(guide.wiringSteps.length >= 2, `Thiếu bước đấu nối ${lang} cho ${def.type}`);
       assert.ok(guide.commonMistakes.length >= 1, `Thiếu lưu ý lỗi hay gặp ${lang} cho ${def.type}`);
     }
+  }
+
+  const advancedKeys = [
+    'ic_555',
+    'opamp_lm358',
+    'comparator_lm393',
+    'driver_l298n',
+    'ic_74hc595',
+    'ic_cd4017',
+    'ic_cd4511',
+    'reg_78xx',
+    'reg_3v3',
+    'optocoupler',
+    'mosfet_n',
+    'mosfet_p',
+    'scr',
+    'triac',
+    'bridge_rectifier',
+    'ac_plug_1p',
+    'ac_socket_1p',
+    'ac_plug_3p',
+    'ac_socket_3p',
+    'usb_type_c',
+    'rj45_jack',
+    'pin_header',
+    'terminal_block',
+  ] as const;
+
+  for (const key of advancedKeys) {
+    const def = COMPONENT_DEFS[key];
+    const vi = getComponentWikiGuide(def, 'vi');
+    const en = getComponentWikiGuide(def, 'en');
+    assert.ok(vi.summary !== def.function, `Wiki VI cho ${key} chưa dùng bài viết riêng chi tiết`);
+    assert.ok(en.wiringSteps.length >= 2 && en.application.length > 10, `Wiki EN cho ${key} chưa đầy đủ`);
   }
 });

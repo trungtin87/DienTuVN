@@ -8,6 +8,7 @@ import {
   generatePlcStructuredText,
   PLC_AUTO_PUMP_VALVE_STATE,
   PLC_TOOLBOX_CONFIG,
+  getPlcToolboxConfig,
   registerPlcBlocks,
 } from '../../engine/plcBlockly';
 import { useCircuitStore } from '../../store/useCircuitStore';
@@ -58,10 +59,10 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({ theme, isCompact }) 
 
   useEffect(() => {
     if (!hostRef.current) return;
-    registerPlcBlocks();
+    registerPlcBlocks(language);
 
     const ws = Blockly.inject(hostRef.current, {
-      toolbox: PLC_TOOLBOX_CONFIG,
+      toolbox: getPlcToolboxConfig(language) ?? PLC_TOOLBOX_CONFIG,
       horizontalLayout: isCompact,
       toolboxPosition: 'start',
       theme: theme === 'dark' ? PLC_DARK_THEME : PLC_LIGHT_THEME,
@@ -119,7 +120,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({ theme, isCompact }) 
       wsRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [theme, isCompact]);
+  }, [theme, language, isCompact]);
 
   useEffect(() => {
     const ws = wsRef.current;
