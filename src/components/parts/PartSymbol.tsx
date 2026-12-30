@@ -9,6 +9,11 @@ import {
   LED_COLOR_MAP,
 } from '../../engine/componentMeta';
 import { SMD_SUPPORTED_TYPES } from '../../engine/physics';
+import {
+  getComponentPinMode,
+  getFullPinoutSpec,
+  resolvePinRole,
+} from '../../engine/pinoutCatalog';
 import type {
   CircuitComponent,
   ComponentSimulationResult,
@@ -575,6 +580,7 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
       const isHigh = isSimulating && Boolean(simResult?.logicOutput);
       const isNot = type === 'logic_not';
       const label = type === 'logic_and' ? 'AND' : type === 'logic_or' ? 'OR' : 'NOT';
+      const isFull = getComponentPinMode(component) === 'full';
       return (
         <g>
           {isNot ? (
@@ -586,6 +592,12 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
             </>
           )}
           <line x1={36} y1={0} x2={60} y2={0} stroke="#94a3b8" strokeWidth={3} strokeLinecap="round" />
+          {isFull && (
+            <>
+              <line x1={0} y1={-44} x2={0} y2={-30} stroke="#ef4444" strokeWidth={2.5} strokeLinecap="round" />
+              <line x1={0} y1={30} x2={0} y2={44} stroke="#475569" strokeWidth={2.5} strokeLinecap="round" />
+            </>
+          )}
           {/* IC DIP body */}
           <rect
             x={-36}
@@ -620,6 +632,64 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
     }
 
     case 'mcu': {
+      const isFull = getComponentPinMode(component) === 'full';
+      const spec = isFull ? getFullPinoutSpec('mcu') : undefined;
+      if (isFull && spec) {
+        const bw = spec.width;
+        const bh = spec.height;
+        return (
+          <g>
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              const color = role === 'power' ? '#ef4444' : role === 'gnd' ? '#475569' : '#38bdf8';
+              return (
+                <line
+                  key={`mcuf-l-${p.id}`}
+                  x1={isLeft ? -bw / 2 : bw / 2}
+                  y1={p.y}
+                  x2={p.x}
+                  y2={p.y}
+                  stroke={color}
+                  strokeWidth={2.4}
+                />
+              );
+            })}
+            <rect x={-bw / 2} y={-bh / 2} width={bw} height={bh} rx={10} className="fill-teal-800 dark:fill-teal-900 stroke-teal-600" strokeWidth={2} />
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              const isDio = p.id === 'd2' || p.id === 'd3' || p.id === 'd4' || p.id === 'd5';
+              const high = isDio && isSimulating && Boolean(mcuState?.digitalOut[p.id as McuDigitalPin]);
+              return (
+                <g key={`mcuf-t-${p.id}`}>
+                  {isDio && (
+                    <circle cx={bw / 2 - 26} cy={p.y} r={2.8} fill={high ? '#facc15' : '#1e293b'} stroke="#0f172a" strokeWidth={0.8} />
+                  )}
+                  <text
+                    x={isLeft ? -bw / 2 + 6 : bw / 2 - 6}
+                    y={p.y + 2.6}
+                    textAnchor={isLeft ? 'start' : 'end'}
+                    fontSize={6.8}
+                    fontWeight={700}
+                    fill={role === 'power' ? '#fecaca' : role === 'gnd' ? '#e2e8f0' : '#bae6fd'}
+                    className="select-none font-mono"
+                  >
+                    {p.label}
+                  </text>
+                </g>
+              );
+            })}
+            <rect x={-26} y={-28} width={52} height={60} rx={4} fill="#0f172a" stroke="#334155" strokeWidth={1.5} />
+            <text x={0} y={-4} textAnchor="middle" fill="#f8fafc" fontSize={9.5} fontWeight={700} className="select-none font-mono">MCU</text>
+            <text x={0} y={9} textAnchor="middle" fill="#5eead4" fontSize={7.2} className="select-none font-mono">Mini 16P</text>
+            <circle cx={0} cy={-bh / 2 + 16} r={3.5} fill={isSimulating ? '#10b981' : '#334155'} />
+            <text x={0} y={-bh / 2 + 27} textAnchor="middle" fill="#ccfbf1" fontSize={6.8} className="select-none font-mono">
+              {isSimulating ? 'RUN' : 'PWR'}
+            </text>
+          </g>
+        );
+      }
       const dioPins: Array<{ id: McuDigitalPin; label: string; y: number }> = [
         { id: 'd2', label: 'D2', y: -60 },
         { id: 'd3', label: 'D3', y: -20 },
@@ -878,6 +948,67 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
       const powered = isSimulating && simResult?.status === 'on';
       const line1 = powered ? (simResult?.lcdLines?.[0] ?? '') : '';
       const line2 = powered ? (simResult?.lcdLines?.[1] ?? '') : '';
+      const isFull = getComponentPinMode(component) === 'full';
+      const spec = isFull ? getFullPinoutSpec('lcd_16x2') : undefined;
+      if (isFull && spec) {
+        const bw = spec.width;
+        const bh = spec.height;
+        return (
+          <g>
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              const color = role === 'power' ? '#ef4444' : role === 'gnd' ? '#475569' : '#38bdf8';
+              return (
+                <line
+                  key={`lcdf-l-${p.id}`}
+                  x1={isLeft ? -bw / 2 : bw / 2}
+                  y1={p.y}
+                  x2={p.x}
+                  y2={p.y}
+                  stroke={color}
+                  strokeWidth={2.2}
+                />
+              );
+            })}
+            <rect x={-bw / 2} y={-bh / 2} width={bw} height={bh} rx={6} fill="#14532d" stroke="#166534" strokeWidth={2} />
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              return (
+                <text
+                  key={`lcdf-t-${p.id}`}
+                  x={isLeft ? -bw / 2 + 5 : bw / 2 - 5}
+                  y={p.y + 2.5}
+                  textAnchor={isLeft ? 'start' : 'end'}
+                  fontSize={6.1}
+                  fontWeight={700}
+                  fill={role === 'power' ? '#fecaca' : role === 'gnd' ? '#cbd5e1' : '#dbeafe'}
+                  className="select-none font-mono"
+                >
+                  {p.label}
+                </text>
+              );
+            })}
+            <rect x={-52} y={-32} width={104} height={64} rx={3} fill="#0f172a" />
+            <rect x={-48} y={-28} width={96} height={56} rx={2} fill={powered ? '#84cc16' : '#365314'} />
+            {powered ? (
+              <>
+                <text x={-44} y={-6} fill="#14532d" fontSize={7.8} fontWeight={700} className="select-none font-mono">
+                  {(line1 || 'LCD 16x2 Ready').slice(0, 16)}
+                </text>
+                <text x={-44} y={10} fill="#14532d" fontSize={7.8} fontWeight={700} className="select-none font-mono">
+                  {line2.slice(0, 16)}
+                </text>
+              </>
+            ) : (
+              <text x={0} y={4} textAnchor="middle" fill="#65a30d" fontSize={7.5} className="select-none font-mono" opacity={0.75}>
+                HD44780 · 18P
+              </text>
+            )}
+          </g>
+        );
+      }
       return (
         <g>
           <line x1={-100} y1={-20} x2={-86} y2={-20} stroke="#ef4444" strokeWidth={3} />
@@ -1899,6 +2030,78 @@ export const PartSymbol: React.FC<PartSymbolProps> = ({
 
     case 'plc_unit': {
       const running = isSimulating && properties.plcRunning !== false;
+      const isFull = getComponentPinMode(component) === 'full';
+      const spec = isFull ? getFullPinoutSpec('plc_unit') : undefined;
+      if (isFull && spec) {
+        const bw = spec.width;
+        const bh = spec.height;
+        return (
+          <g>
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              const color = role === 'power' ? '#ef4444' : role === 'gnd' ? '#475569' : role === 'nc' ? '#94a3b8' : isLeft ? '#0284c7' : '#d97706';
+              return (
+                <line
+                  key={`plcf-l-${p.id}`}
+                  x1={isLeft ? -bw / 2 : bw / 2}
+                  y1={p.y}
+                  x2={p.x}
+                  y2={p.y}
+                  stroke={color}
+                  strokeWidth={role === 'nc' ? 1.8 : 2.5}
+                  strokeDasharray={role === 'nc' ? '2 2' : undefined}
+                />
+              );
+            })}
+            <rect x={-bw / 2} y={-bh / 2} width={bw} height={bh} rx={8} fill="#1e293b" stroke="#475569" strokeWidth={2.2} />
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              const isOut = p.id.startsWith('qx');
+              const isIn = p.id.startsWith('ix');
+              const outHi = isOut && isSimulating && Boolean(simResult?.plcOutputs?.[`%QX0.${p.id.slice(2)}`]);
+              const inHi = isIn && isSimulating && (simResult?.pinVoltages[p.id] ?? 0) >= 10;
+              return (
+                <g key={`plcf-t-${p.id}`}>
+                  {(isIn || isOut) && (
+                    <circle
+                      cx={isLeft ? -bw / 2 + 10 : bw / 2 - 10}
+                      cy={p.y}
+                      r={2.8}
+                      fill={outHi ? '#f59e0b' : inHi ? '#22c55e' : '#334155'}
+                      stroke="#64748b"
+                      strokeWidth={0.7}
+                    />
+                  )}
+                  <text
+                    x={isLeft ? -bw / 2 + (isIn ? 16 : 6) : bw / 2 - (isOut ? 16 : 6)}
+                    y={p.y + 2.6}
+                    textAnchor={isLeft ? 'start' : 'end'}
+                    fontSize={6.8}
+                    fontWeight={700}
+                    fill={role === 'power' ? '#fca5a5' : role === 'gnd' ? '#cbd5e1' : role === 'nc' ? '#94a3b8' : isOut ? '#fcd34d' : '#93c5fd'}
+                    className="select-none font-mono"
+                  >
+                    {p.label}
+                  </text>
+                </g>
+              );
+            })}
+            <rect x={-bw / 2 + 24} y={-bh / 2 + 10} width={bw - 48} height={24} rx={4} fill="#312e81" />
+            <text x={0} y={-bh / 2 + 26} textAnchor="middle" fill="#e0e7ff" fontSize={9} fontWeight={800} className="select-none font-mono">
+              PLC 20P
+            </text>
+            <circle cx={-18} cy={-8} r={3.5} fill={running ? '#22c55e' : '#64748b'} />
+            <text x={-10} y={-5} fill="#cbd5e1" fontSize={7} fontWeight={700} className="select-none font-mono">PWR</text>
+            <circle cx={-18} cy={8} r={3.5} fill={running ? '#38bdf8' : '#f59e0b'} />
+            <text x={-10} y={11} fill="#cbd5e1" fontSize={7} fontWeight={700} className="select-none font-mono">{running ? 'RUN' : 'STOP'}</text>
+            <text x={0} y={bh / 2 - 14} textAnchor="middle" fill="#94a3b8" fontSize={6.5} fontWeight={700} className="select-none font-mono">
+              IEC 61131-3 · 24VDC
+            </text>
+          </g>
+        );
+      }
       const inPins = ['ix0', 'ix1', 'ix2', 'ix3'];
       const outPins = ['qx0', 'qx1', 'qx2', 'qx3'];
       return (

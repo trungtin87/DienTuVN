@@ -110,6 +110,22 @@ const PCB_PREFIX_MAP: Partial<Record<ComponentType, string>> = {
   submersible_pump_dc: 'P',
   microphone: 'MIC',
   sd_card: 'SD',
+  jack_audio_35: 'J',
+  jack_dc_barrel: 'DC',
+  usb_20: 'USB',
+  usb_30: 'USB',
+  usb_mini: 'USB',
+  usb_micro: 'USB',
+  usb_type_c: 'USBC',
+  lightning_port: 'LTG',
+  pin_header: 'CN',
+  terminal_block: 'TB',
+  rj11_jack: 'RJ',
+  rj45_jack: 'RJ',
+  ac_plug_1p: 'XP',
+  ac_socket_1p: 'XS',
+  ac_plug_3p: 'XP',
+  ac_socket_3p: 'XS',
 };
 
 export function getDesignatorPrefix(type: ComponentType): string {

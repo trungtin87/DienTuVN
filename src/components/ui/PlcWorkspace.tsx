@@ -44,7 +44,9 @@ const PLC_DARK_THEME = Blockly.Theme.defineTheme('machky_plc_dark', {
 });
 
 export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({ theme, isCompact }) => {
-  const { plcBlocklyState, plcStCode, setPlcBlocklyState, setPlcStCode, showToast } = useCircuitStore();
+  const { plcBlocklyState, plcStCode, setPlcBlocklyState, setPlcStCode, language, showToast } =
+    useCircuitStore();
+  const isEn = language === 'en';
   const hostRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<Blockly.WorkspaceSvg | null>(null);
   const loadingRef = useRef(false);
@@ -142,7 +144,10 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({ theme, isCompact }) 
       Blockly.svgResize(ws);
       ws.zoomToFit();
     });
-    showToast(`Đã nạp mẫu PLC "${label}"!`, 'success');
+    showToast(
+      isEn ? `Loaded PLC preset "${label}"!` : `Đã nạp mẫu PLC "${label}"!`,
+      'success'
+    );
   };
 
   const displayedCode =
@@ -153,9 +158,17 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({ theme, isCompact }) 
   const copyCode = async () => {
     try {
       await navigator.clipboard.writeText(displayedCode);
-      showToast(codeLang === 'st' ? 'Đã chép mã Structured Text!' : 'Đã chép sơ đồ Ladder!', 'success');
+      showToast(
+        codeLang === 'st'
+          ? isEn ? 'Copied Structured Text code!' : 'Đã chép mã Structured Text!'
+          : isEn ? 'Copied Ladder diagram!' : 'Đã chép sơ đồ Ladder!',
+        'success'
+      );
     } catch {
-      showToast('Không thể chép tự động trên trình duyệt này.', 'info');
+      showToast(
+        isEn ? 'Auto-copy is unavailable in this browser.' : 'Không thể chép tự động trên trình duyệt này.',
+        'info'
+      );
     }
   };
 
@@ -165,18 +178,28 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({ theme, isCompact }) 
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => loadPreset(DEFAULT_PLC_START_STOP_STATE, 'Tự giữ Start/Stop')}
+            onClick={() =>
+              loadPreset(
+                DEFAULT_PLC_START_STOP_STATE,
+                isEn ? 'Self-latch Start/Stop' : 'Tự giữ Start/Stop'
+              )
+            }
             className="inline-flex min-h-[26px] items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-medium text-indigo-800 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-200 cursor-pointer"
           >
             <RotateCcw className="h-3 w-3" />
-            <span>Tự giữ</span>
+            <span>{isEn ? 'Start/Stop' : 'Tự giữ'}</span>
           </button>
           <button
             type="button"
-            onClick={() => loadPreset(PLC_AUTO_PUMP_VALVE_STATE, 'Bơm + Van điện từ')}
+            onClick={() =>
+              loadPreset(
+                PLC_AUTO_PUMP_VALVE_STATE,
+                isEn ? 'Pump + Solenoid Valve' : 'Bơm + Van điện từ'
+              )
+            }
             className="inline-flex min-h-[26px] items-center gap-1 rounded-md border border-cyan-200 bg-white px-2 py-0.5 text-[11px] font-medium text-cyan-800 hover:bg-cyan-50 dark:border-cyan-800 dark:bg-slate-900 dark:text-cyan-200 cursor-pointer"
           >
-            <span>Bơm + Van TON</span>
+            <span>{isEn ? 'Pump + Valve TON' : 'Bơm + Van TON'}</span>
           </button>
         </div>
 
@@ -193,7 +216,11 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({ theme, isCompact }) 
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
                 }`}
               >
-                {m === 'blocks' ? 'Khối' : m === 'split' ? 'Song song' : 'Mã PLC'}
+                {m === 'blocks'
+                  ? isEn ? 'Blocks' : 'Khối'
+                  : m === 'split'
+                    ? isEn ? 'Split' : 'Song song'
+                    : isEn ? 'PLC Code' : 'Mã PLC'}
               </button>
             ))}
           </div>
@@ -223,7 +250,7 @@ export const PlcWorkspace: React.FC<PlcWorkspaceProps> = ({ theme, isCompact }) 
             type="button"
             onClick={copyCode}
             className="inline-flex min-h-[26px] items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
-            title="Sao chép mã PLC"
+            title={isEn ? 'Copy PLC code' : 'Sao chép mã PLC'}
           >
             <Copy className="h-3 w-3" />
           </button>

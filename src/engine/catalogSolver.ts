@@ -1,5 +1,12 @@
 import { COMPONENT_DEFS, getLdrResistance, getPinKey } from './componentMeta';
 import type { CircuitGraph } from './graph';
+import {
+  getComponentGndPins,
+  getComponentPinMode,
+  getComponentPins,
+  getComponentPowerPins,
+  resolvePinRole,
+} from './pinoutCatalog';
 import type { CircuitComponent, ComponentSimulationResult, ComponentStatus } from './types';
 
 const R_ON = 0.01;
@@ -139,6 +146,70 @@ export function getCatalogTwoPinIds(comp: CircuitComponent): [string, string] | 
   }
 }
 
+export interface CatalogSupplyBranch {
+  posPin: string;
+  negPin: string;
+  resistance: number;
+}
+
+/** Nguồn chân lý duy nhất cho các nhánh nguồn nội bộ của linh kiện danh mục (đảm bảo đóng dấu MNA và KCL addInjection khớp tuyệt đối) */
+export function getCatalogSupplyBranches(comp: CircuitComponent): CatalogSupplyBranch[] {
+  switch (comp.type) {
+    case 'neopixel':
+    case 'neopixel_ring_12':
+    case 'neopixel_strip_8':
+    case 'led_matrix_custom':
+    case 'tmp36':
+    case 'pir_sensor':
+    case 'soil_moisture_sensor':
+      return [{ posPin: 'vcc', negPin: 'gnd', resistance: 500 }];
+    case 'dht22':
+    case 'microphone':
+    case 'sd_card':
+    case 'oled_ssd1306':
+    case 'opamp_lm358':
+    case 'comparator_lm393':
+    case 'ic_74hc595':
+    case 'ic_cd4017':
+    case 'ic_cd4511':
+      return [{ posPin: 'vcc', negPin: 'gnd', resistance: 800 }];
+    case 'driver_l298n': {
+      const branches: CatalogSupplyBranch[] = [{ posPin: 'vs', negPin: 'gnd', resistance: 500 }];
+      if (getComponentPinMode(comp) === 'full') {
+        branches.push({ posPin: 'v5', negPin: 'gnd', resistance: 1200 });
+      }
+      return branches;
+    }
+    case 'esp32':
+      return [
+        { posPin: 'vin', negPin: 'gnd', resistance: 1000 },
+        { posPin: 'v3v3', negPin: 'gnd', resistance: 1000 },
+      ];
+    case 'vfd_drive':
+      return [{ posPin: 'l', negPin: 'n', resistance: 400 }];
+    case 'breadboard_large':
+    case 'arduino_uno': {
+      const def = COMPONENT_DEFS[comp.type];
+      if (!def || def.pins.length === 0) return [];
+      const activePins = getComponentPins(comp, def.pins);
+      const vccPin = activePins.find((p) => p.label === 'VCC' || p.id === 'vcc' || p.id === 'v5');
+      const gndPin = activePins.find((p) => p.label === 'GND' || p.id === 'gnd');
+      if (vccPin && gndPin) {
+        const branches: CatalogSupplyBranch[] = [
+          { posPin: vccPin.id, negPin: gndPin.id, resistance: 2000 },
+        ];
+        if (comp.type === 'arduino_uno' && getComponentPinMode(comp) === 'full') {
+          branches.push({ posPin: 'vin', negPin: gndPin.id, resistance: 2000 });
+        }
+        return branches;
+      }
+      return [];
+    }
+    default:
+      return [];
+  }
+}
+
 export function stampCatalogComponent(
   comp: CircuitComponent,
   graph: CircuitGraph,
@@ -175,71 +246,20 @@ export function stampCatalogComponent(
       }
       return true;
     }
-    case 'neopixel':
-    case 'neopixel_ring_12':
-    case 'neopixel_strip_8':
-    case 'led_matrix_custom':
-    case 'tmp36':
-    case 'pir_sensor':
-    case 'soil_moisture_sensor': {
-      const nVcc = graph.pinToNode[getPinKey(comp.id, 'vcc')];
-      const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
-      stampConductance(nVcc, nGnd, 1 / 500);
-      return true;
-    }
-    case 'dht22':
-    case 'microphone':
-    case 'sd_card':
-    case 'oled_ssd1306':
-    case 'opamp_lm358':
-    case 'comparator_lm393':
-    case 'ic_74hc595':
-    case 'ic_cd4017':
-    case 'ic_cd4511': {
-      const nVcc = graph.pinToNode[getPinKey(comp.id, 'vcc')];
-      const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
-      stampConductance(nVcc, nGnd, 1 / 800);
-      return true;
-    }
-    case 'driver_l298n': {
-      const nVs = graph.pinToNode[getPinKey(comp.id, 'vs')];
-      const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
-      stampConductance(nVs, nGnd, 1 / 500);
-      return true;
-    }
-    case 'esp32': {
-      const nVin = graph.pinToNode[getPinKey(comp.id, 'vin')];
-      const n3v3 = graph.pinToNode[getPinKey(comp.id, 'v3v3')];
-      const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
-      stampConductance(nVin, nGnd, 1 / 1000);
-      stampConductance(n3v3, nGnd, 1 / 1000);
-      return true;
-    }
-    case 'vfd_drive': {
-      const nL = graph.pinToNode[getPinKey(comp.id, 'l')];
-      const nN = graph.pinToNode[getPinKey(comp.id, 'n')];
-      stampConductance(nL, nN, 1 / 400);
-      return true;
-    }
     case 'wire_junction':
-    case 'breadboard_large':
-    case 'arduino_uno': {
-      const def = COMPONENT_DEFS[comp.type];
-      if (def && def.pins.length > 0 && graph.groundNode >= 0) {
-        const vccPin = def.pins.find((p) => p.label === 'VCC' || p.id === 'vcc' || p.id === 'v5');
-        const gndPin = def.pins.find((p) => p.label === 'GND' || p.id === 'gnd');
-        if (vccPin && gndPin) {
-          stampConductance(
-            graph.pinToNode[getPinKey(comp.id, vccPin.id)],
-            graph.pinToNode[getPinKey(comp.id, gndPin.id)],
-            1 / 2000
-          );
-        }
+      return true;
+    default: {
+      const supplyBranches = getCatalogSupplyBranches(comp);
+      if (supplyBranches.length === 0) return false;
+      for (const br of supplyBranches) {
+        stampConductance(
+          graph.pinToNode[getPinKey(comp.id, br.posPin)],
+          graph.pinToNode[getPinKey(comp.id, br.negPin)],
+          1 / br.resistance
+        );
       }
       return true;
     }
-    default:
-      return false;
   }
 }
 
@@ -251,9 +271,10 @@ export function extractCatalogResult(
 ): { result: ComponentSimulationResult; addedSourceCurrent: number } | null {
   const def = COMPONENT_DEFS[comp.type];
   if (!def) return null;
+  const activePins = getComponentPins(comp, def.pins);
   const resPins: Record<string, number> = {};
-  for (const p of def.pins) {
-    resPins[p.id] = pinVoltages[getPinKey(comp.id, p.id)] ?? 0;
+  for (const p of activePins) {
+    resPins[p.id] = resolvePinRole(p) === 'nc' ? 0 : (pinVoltages[getPinKey(comp.id, p.id)] ?? 0);
   }
 
   const batPins = getCatalogBatteryPins(comp);
@@ -389,42 +410,48 @@ export function extractCatalogResult(
     };
   }
 
-  const powerPins = def.pins.filter(
-    (p) =>
-      p.id === 'vcc' ||
-      p.id === 'v5' ||
-      p.id === 'v3v3' ||
-      p.id === 'vin' ||
-      p.id === 'vs' ||
-      p.label === 'VCC'
-  );
-  const vccPin = powerPins[0];
-  const gndPin = def.pins.find((p) => p.id === 'gnd' || p.label === 'GND');
-  const vDiff = gndPin
+  const powerPins = getComponentPowerPins(activePins);
+  const gndPins = getComponentGndPins(activePins);
+  const vDiff = gndPins.length > 0
     ? powerPins.reduce(
-        (maxV, p) => Math.max(maxV, Math.abs((resPins[p.id] ?? 0) - (resPins[gndPin.id] ?? 0))),
+        (maxV, p) =>
+          gndPins.reduce(
+            (innerMax, g) =>
+              Math.max(innerMax, Math.abs((resPins[p.id] ?? 0) - (resPins[g.id] ?? 0))),
+            maxV
+          ),
         0
       )
     : 0;
   const powered = (comp.type === 'esp32' && Boolean(comp.properties.usbPowered)) || vDiff >= 2.0;
 
+  const supplyBranches = getCatalogSupplyBranches(comp);
+  let totalSupplyCurrent = 0;
+  let totalSupplyPower = 0;
+  for (const br of supplyBranches) {
+    const vPos = resPins[br.posPin] ?? 0;
+    const vNeg = resPins[br.negPin] ?? 0;
+    const iBr = (vPos - vNeg) / br.resistance;
+    if (Math.abs(iBr) > 1e-12) {
+      addInjection(getPinKey(comp.id, br.posPin), -iBr);
+      addInjection(getPinKey(comp.id, br.negPin), iBr);
+    }
+    totalSupplyCurrent += Math.abs(iBr);
+    totalSupplyPower += Math.abs(iBr * (vPos - vNeg));
+  }
+
   // Sensor active output injection
   const sensorSpec = getCatalogSensorOutputSpec(comp);
   if (sensorSpec) {
-    const iVcc = powered ? vDiff / 500 : 0;
-    if (vccPin && gndPin) {
-      addInjection(getPinKey(comp.id, vccPin.id), -iVcc);
-      addInjection(getPinKey(comp.id, gndPin.id), iVcc);
-    }
     const isHigh = powered && (resPins[sensorSpec.outPin] ?? 0) >= 2.0;
     return {
       addedSourceCurrent: 0,
       result: {
         id: comp.id,
         pinVoltages: resPins,
-        current: iVcc,
+        current: totalSupplyCurrent,
         voltageDrop: vDiff,
-        power: powered ? vDiff * iVcc : 0,
+        power: totalSupplyPower,
         brightness: powered ? 1 : 0,
         status: comp.type === 'pir_sensor' ? (powered ? (isHigh ? 'high' : 'low') : 'off') : powered ? 'on' : 'off',
         meterValue: powered ? resPins[sensorSpec.outPin] ?? 0 : 0,
@@ -437,11 +464,16 @@ export function extractCatalogResult(
     result: {
       id: comp.id,
       pinVoltages: resPins,
-      current: powered ? vDiff / 500 : 0,
+      current: totalSupplyCurrent,
       voltageDrop: vDiff,
-      power: powered ? (vDiff * vDiff) / 500 : 0,
-      brightness: powered ? 1 : 0,
-      status: comp.type === 'wire_junction' ? 'ok' : powered ? 'on' : 'open',
+      power: totalSupplyPower,
+      brightness: def.category === 'connectors' ? 0 : powered ? 1 : 0,
+      status:
+        comp.type === 'wire_junction' || def.category === 'connectors'
+          ? 'ok'
+          : powered
+            ? 'on'
+            : 'open',
     },
   };
 }

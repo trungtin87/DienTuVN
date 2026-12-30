@@ -75,8 +75,10 @@ export const CodeDrawer: React.FC = () => {
     isSimulating,
     components,
     simulationResult,
+    language,
     showToast,
   } = useCircuitStore();
+  const isEn = language === 'en';
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<Blockly.WorkspaceSvg | null>(null);
@@ -299,7 +301,7 @@ export const CodeDrawer: React.FC = () => {
     syncCodeFromState(preset);
     setActiveTab('blocks');
     window.requestAnimationFrame(() => syncWorkspaceLayout(ws, true));
-    showToast(`Đã nạp mẫu "${label}"!`, 'success');
+    showToast(isEn ? `Loaded preset "${label}"!` : `Đã nạp mẫu "${label}"!`, 'success');
   };
 
   // Kéo thay đổi chiều cao khi ngăn nằm phía dưới (docked mode)
@@ -376,7 +378,7 @@ export const CodeDrawer: React.FC = () => {
 
   return (
     <section
-      aria-label="Ngăn lập trình mã lệnh"
+      aria-label={isEn ? 'Code & Blockly drawer' : 'Ngăn lập trình mã lệnh'}
       data-testid="code-drawer"
       style={drawerStyle}
       className={
@@ -430,7 +432,7 @@ export const CodeDrawer: React.FC = () => {
         <div className="flex min-w-0 items-center gap-2">
           <div
             role="tablist"
-            aria-label="Chế độ lập trình"
+            aria-label={isEn ? 'Programming mode' : 'Chế độ lập trình'}
             className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800"
           >
             <button
@@ -445,7 +447,7 @@ export const CodeDrawer: React.FC = () => {
               }`}
             >
               <Blocks className="h-3.5 w-3.5" />
-              <span>Khối</span>
+              <span>{isEn ? 'Blocks' : 'Khối'}</span>
             </button>
             <button
               type="button"
@@ -483,7 +485,7 @@ export const CodeDrawer: React.FC = () => {
               value={activeChip?.id ?? ''}
               onChange={(e) => setActiveMcuId(e.target.value)}
               className="max-w-[125px] sm:max-w-[180px] truncate rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              aria-label="Chọn chip lập trình"
+              aria-label={isEn ? 'Select target chip' : 'Chọn chip lập trình'}
             >
               {programmableChips.map((chip) => (
                 <option key={chip.id} value={chip.id}>
@@ -496,8 +498,8 @@ export const CodeDrawer: React.FC = () => {
               {activeTab === 'plc'
                 ? 'IEC 61131-3 · ST & Ladder'
                 : activeTab === 'code'
-                  ? 'Mã Arduino C++'
-                  : '8 nhóm khối chuẩn Arduino C++'}
+                  ? isEn ? 'Arduino C++ Source' : 'Mã Arduino C++'
+                  : isEn ? '8 Arduino C++ Block Groups' : '8 nhóm khối chuẩn Arduino C++'}
             </span>
           )}
           {isSimulating && activeChip && (
@@ -514,25 +516,32 @@ export const CodeDrawer: React.FC = () => {
                 type="button"
                 onClick={() => loadPresetState(DEFAULT_BLINK_BLOCKLY_STATE, 'Blink D2')}
                 className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
-                title="Nạp mẫu nhấp nháy LED D2"
+                title={isEn ? 'Load D2 LED Blink preset' : 'Nạp mẫu nhấp nháy LED D2'}
               >
                 <RotateCcw className="h-3 w-3" />
-                <span className="hidden sm:inline">Mẫu Blink</span>
+                <span className="hidden sm:inline">{isEn ? 'Blink' : 'Mẫu Blink'}</span>
               </button>
               <button
                 type="button"
-                onClick={() => loadPresetState(SENSOR_LCD_BLOCKLY_STATE, 'Đọc cảm biến + LCD')}
+                onClick={() =>
+                  loadPresetState(
+                    SENSOR_LCD_BLOCKLY_STATE,
+                    isEn ? 'Sensor + LCD' : 'Đọc cảm biến + LCD'
+                  )
+                }
                 className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-cyan-200 bg-cyan-50/70 px-2 py-1 text-[11px] font-medium text-cyan-800 hover:bg-cyan-100 dark:border-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-300 whitespace-nowrap cursor-pointer"
-                title="Nạp mẫu đọc cảm biến A0 hiển thị lên LCD 16x2 và Serial"
+                title={isEn ? 'Load analog sensor A0 + LCD 16x2 + Serial sample' : 'Nạp mẫu đọc cảm biến A0 hiển thị lên LCD 16x2 và Serial'}
               >
                 <Cpu className="h-3 w-3" />
-                <span className="hidden sm:inline">Cảm biến + LCD</span>
+                <span className="hidden sm:inline">{isEn ? 'Sensor + LCD' : 'Cảm biến + LCD'}</span>
               </button>
               <button
                 type="button"
-                onClick={() => loadPresetState(SERVO_SWEEP_BLOCKLY_STATE, 'Quét Servo')}
+                onClick={() =>
+                  loadPresetState(SERVO_SWEEP_BLOCKLY_STATE, isEn ? 'Servo Sweep' : 'Quét Servo')
+                }
                 className="hidden lg:inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
-                title="Nạp mẫu quét Servo 0°–180° với vòng lặp for"
+                title={isEn ? 'Load Servo 0°–180° sweep loop sample' : 'Nạp mẫu quét Servo 0°–180° với vòng lặp for'}
               >
                 <span>Servo</span>
               </button>
@@ -553,15 +562,15 @@ export const CodeDrawer: React.FC = () => {
                 }}
                 className="accent-sky-600"
               />
-              <span>Tự đồng bộ</span>
+              <span>{isEn ? 'Auto sync' : 'Tự đồng bộ'}</span>
             </label>
           )}
           <button
             type="button"
             onClick={() => setMaximized((value) => !value)}
             className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
-            aria-label={maximized ? 'Thu nhỏ ngăn lập trình' : 'Mở rộng ngăn lập trình'}
-            title={maximized ? 'Thu về cạnh dưới' : 'Phóng lớn bên phải'}
+            aria-label={maximized ? (isEn ? 'Dock code drawer' : 'Thu nhỏ ngăn lập trình') : (isEn ? 'Expand code drawer' : 'Mở rộng ngăn lập trình')}
+            title={maximized ? (isEn ? 'Dock to bottom' : 'Thu về cạnh dưới') : (isEn ? 'Expand to right side' : 'Phóng lớn bên phải')}
           >
             {maximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>
@@ -569,7 +578,7 @@ export const CodeDrawer: React.FC = () => {
             type="button"
             onClick={() => setCodeDrawerOpen(false)}
             className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
-            aria-label="Đóng ngăn mã lệnh"
+            aria-label={isEn ? 'Close code drawer' : 'Đóng ngăn mã lệnh'}
           >
             <X className="h-4 w-4" />
           </button>

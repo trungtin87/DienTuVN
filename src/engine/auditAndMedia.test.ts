@@ -154,6 +154,29 @@ test('mạch mẫu esp32_media_hub vận hành đúng cả 3 công tắc Mở Nh
   assert.ok((defRes.components.mic_1.pinVoltages.out ?? 0) > 1.0, 'Micro 40% khi bật phải xuất > 1V');
   assert.equal(defRes.components.spk_1.status, 'off', 'Mặc định sw_nhac mở -> loa phải tắt');
 
+  // Mọi dây nhánh nguồn và hồi mass GND của ESP32/SD/OLED/Micro đều phải mang dòng thực cân bằng KCL và active=true
+  const approxMa = (wireId: string, expectedMa: number) => {
+    const wr = defRes.wires[wireId];
+    assert.ok(wr, `Thiếu kết quả dây ${wireId}`);
+    assert.equal(wr.active, true, `Dây ${wireId} phải có active=true để chạy hạt điện tích`);
+    assert.ok(
+      Math.abs(wr.current * 1000 - expectedMa) < 0.05,
+      `Dây ${wireId} kỳ vọng ${expectedMa}mA nhưng nhận ${(wr.current * 1000).toFixed(2)}mA`
+    );
+  };
+  approxMa('w_vcc_main', 23.75);
+  approxMa('w_vcc_esp', 5.0);
+  approxMa('w_vcc_sd', 6.25);
+  approxMa('w_vcc_mic', 6.25);
+  approxMa('w_mic_pwr', 6.25);
+  approxMa('w_vcc_text', 6.25);
+  approxMa('w_text_oled', 6.25);
+  approxMa('w_gnd_esp', -5.0);
+  approxMa('w_gnd_sd', -6.25);
+  approxMa('w_gnd_mic', -6.25);
+  approxMa('w_gnd_oled', -6.25);
+  approxMa('w_gnd_main', -23.75);
+
   // Đóng công tắc Mở Nhạc, mở công tắc Micro & Text -> Loa phát 523Hz, Micro & OLED tắt đúng vật lý
   const toggled = preset.project.components.map((c) => {
     if (c.id === 'sw_nhac') return { ...c, properties: { ...c.properties, closed: true } };
@@ -164,6 +187,9 @@ test('mạch mẫu esp32_media_hub vận hành đúng cả 3 công tắc Mở Nh
   const onMusicRes = solveCircuit(toggled, preset.project.wires);
   assert.equal(onMusicRes.components.spk_1.status, 'on', 'Bật sw_nhac thì loa phải phát');
   assert.equal(onMusicRes.components.spk_1.speakerFreq, 523);
+  assert.equal(onMusicRes.wires.w_vcc_nhac.active, true);
+  assert.equal(onMusicRes.wires.w_nhac_spk.active, true);
+  assert.equal(onMusicRes.wires.w_gnd_spk.active, true);
   assert.equal(onMusicRes.components.mic_1.pinVoltages.out ?? 0, 0, 'Tắt sw_mic thì Micro OUT = 0V');
   assert.notEqual(onMusicRes.components.oled_1.status, 'on', 'Tắt sw_text thì OLED phải tắt');
 });

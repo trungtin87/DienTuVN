@@ -3,6 +3,7 @@ import {
   BREADBOARD_LARGE_COLS,
   getBreadboardInternalGroupsForCols,
 } from './componentMetaCatalog';
+import { getComponentPins, getInternalAliasPairs } from './pinoutCatalog';
 import type { CircuitComponent, Wire, WireJunction } from './types';
 
 export interface CircuitGraph {
@@ -82,11 +83,21 @@ export function buildCircuitGraph(
   for (const comp of components) {
     const def = COMPONENT_DEFS[comp.type];
     if (!def) continue;
-    for (const pin of def.pins) {
+    const activePins = getComponentPins(comp, def.pins);
+    for (const pin of activePins) {
       const key = getPinKey(comp.id, pin.id);
       validPins.add(key);
       uf.add(key);
       wireAdj[key] = [];
+    }
+
+    // Gop noi bo cac cap chan alias (vi du gnd2->gnd, tab->gnd tren LM78xx, tab->out tren LD1117)
+    for (const [aliasPinId, primaryPinId] of getInternalAliasPairs(comp, def.pins)) {
+      const aKey = getPinKey(comp.id, aliasPinId);
+      const pKey = getPinKey(comp.id, primaryPinId);
+      if (validPins.has(aKey) && validPins.has(pKey)) {
+        uf.union(pKey, aKey);
+      }
     }
 
     // Merge breadboard internal conductive rails and 5-hole strips

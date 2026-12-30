@@ -21,6 +21,13 @@ import {
 } from '../../engine/componentMeta';
 import { isFluidPin } from '../../engine/hydraulics';
 import { getTemperatureColor, SPEAKER_BAND_SPECS } from '../../engine/physics';
+import {
+  getComponentFrameSize,
+  getComponentPinMode,
+  getComponentPins,
+  getFullPinoutSpec,
+  resolvePinRole,
+} from '../../engine/pinoutCatalog';
 import type { CircuitComponent, ComponentType, WireEndpoint } from '../../engine/types';
 import { GRID_SIZE, snapToGrid, useCircuitStore } from '../../store/useCircuitStore';
 import {
@@ -284,7 +291,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       if (c.type === 'breadboard' || c.type === 'breadboard_large' || c.type === 'wire_junction') continue;
       const def = COMPONENT_DEFS[c.type];
       if (!def) continue;
-      for (const p of def.pins) {
+      for (const p of getComponentPins(c, def.pins)) {
         const wp = getPinWorldPosition(c, p.id);
         if (wp) pts.push({ x: wp.x, y: wp.y });
       }
@@ -1251,6 +1258,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 (selection?.kind === 'component' && selection.id === comp.id) || isMultiSelected;
               const simRes = simulationResult?.components[comp.id];
               const compScale = comp.scale ?? 1;
+              const frameSize = getComponentFrameSize(comp, def);
+              const activePins = getComponentPins(comp, def.pins);
+              const isFullPinout = getComponentPinMode(comp) === 'full';
 
               return (
                 <g
@@ -1266,10 +1276,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   >
                     {isSelected && (
                       <rect
-                        x={-def.width / 2 - 10}
-                        y={-def.height / 2 - 10}
-                        width={def.width + 20}
-                        height={def.height + 20}
+                        x={-frameSize.width / 2 - 10}
+                        y={-frameSize.height / 2 - 10}
+                        width={frameSize.width + 20}
+                        height={frameSize.height + 20}
                         rx={10}
                         fill={isMultiSelected ? '#6366f1' : '#0284c7'}
                         fillOpacity={0.08}
@@ -1287,10 +1297,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         const intensity = Math.min(0.42, Math.max(0.12, (simRes.temperatureC - 24) / 140));
                         return (
                           <rect
-                            x={-def.width / 2 - 12}
-                            y={-def.height / 2 - 12}
-                            width={def.width + 24}
-                            height={def.height + 24}
+                            x={-frameSize.width / 2 - 12}
+                            y={-frameSize.height / 2 - 12}
+                            width={frameSize.width + 24}
+                            height={frameSize.height + 24}
                             rx={14}
                             fill={tColor}
                             fillOpacity={intensity}
@@ -1318,8 +1328,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     simRes?.temperatureC !== undefined &&
                     (simRes.temperatureC >= 26 || comp.type === 'ntc') && (() => {
                       const tColor = getTemperatureColor(simRes.temperatureC);
-                      const pillX = (def.width / 2) * compScale - 10;
-                      const pillY = -(def.height / 2) * compScale - 22;
+                      const pillX = (frameSize.width / 2) * compScale - 10;
+                      const pillY = -(frameSize.height / 2) * compScale - 22;
                       return (
                         <g transform={`translate(${pillX}, ${pillY})`} className="pointer-events-none">
                           <rect
@@ -1362,10 +1372,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     comp.type !== 'ac_source_1p' &&
                     comp.type !== 'ac_source_3p' && (() => {
                       const rotMod = ((comp.rotation % 180) + 180) % 180;
-                      const halfH = ((rotMod === 90 ? def.width : def.height) / 2) * compScale;
+                      const halfH = ((rotMod === 90 ? frameSize.width : frameSize.height) / 2) * compScale;
                       let maxBottomPinY = halfH;
                       let hasBottomPin = false;
-                      for (const p of def.pins) {
+                      for (const p of activePins) {
                         const wp = getPinWorldPosition(comp, p.id);
                         if (!wp) continue;
                         if (wp.dirY > 0) hasBottomPin = true;
@@ -1585,12 +1595,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     })()}
 
                   {/* Clickable connection pins in world-oriented coordinates */}
-                  {def.pins.map((pin) => {
+                  {activePins.map((pin) => {
                     const pos = getPinWorldPosition(comp, pin.id);
                     if (!pos) return null;
                     const lx = pos.x - comp.x;
                     const ly = pos.y - comp.y;
                     const pinKey = `${comp.id}:${pin.id}`;
+                    const pinRole = resolvePinRole(pin);
                     const isHovered = hoveredPin === pinKey;
                     const isSource =
                       pendingWireFrom?.componentId === comp.id &&
@@ -1604,7 +1615,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       comp.type === 'breadboard' ||
                       comp.type === 'breadboard_large';
                     const isJunction = comp.type === 'wire_junction';
-                    const isMcu = comp.type === 'mcu' || comp.type === 'arduino_uno';
+                    const isMcu =
+                      comp.type === 'mcu' ||
+                      comp.type === 'arduino_uno' ||
+                      def.category === 'connectors' ||
+                      (isFullPinout &&
+                        (Boolean(getFullPinoutSpec(comp.type)?.twoColumn) ||
+                          comp.type === 'oled_ssd1306'));
                     const shortLabel =
                       pin.id === 'anode' ? 'A' : pin.id === 'cathode' ? 'K' : pin.label;
                     const labelX = Math.abs(pos.dirX) > 0 ? 0 : 12;
@@ -1689,12 +1706,23 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                                   ? isWireConnected
                                     ? 'fill-cyan-600 stroke-white dark:stroke-slate-900'
                                     : 'fill-cyan-100 dark:fill-cyan-950 stroke-cyan-600 dark:stroke-cyan-400'
-                                  : isWireConnected
-                                    ? 'fill-slate-800 dark:fill-slate-100 stroke-white dark:stroke-slate-900'
-                                    : isBreadboard
-                                      ? 'fill-slate-700 stroke-slate-400'
-                                      : 'fill-white dark:fill-slate-900 stroke-sky-600 dark:stroke-sky-400'
+                                  : isBreadboard
+                                    ? 'fill-slate-700 stroke-slate-400'
+                                    : pinRole === 'power'
+                                      ? isWireConnected
+                                        ? 'fill-red-600 stroke-white dark:stroke-slate-900'
+                                        : 'fill-red-50 dark:fill-red-950 stroke-red-500 dark:stroke-red-400'
+                                      : pinRole === 'gnd'
+                                        ? isWireConnected
+                                          ? 'fill-slate-900 dark:fill-slate-100 stroke-white dark:stroke-slate-900'
+                                          : 'fill-slate-200 dark:fill-slate-800 stroke-slate-600 dark:stroke-slate-300'
+                                        : pinRole === 'nc'
+                                          ? 'fill-slate-100 dark:fill-slate-900 stroke-slate-400 dark:stroke-slate-500'
+                                          : isWireConnected
+                                            ? 'fill-slate-800 dark:fill-slate-100 stroke-white dark:stroke-slate-900'
+                                            : 'fill-white dark:fill-slate-900 stroke-sky-600 dark:stroke-sky-400'
                           }
+                          strokeDasharray={pinRole === 'nc' && !isWireConnected ? '2 1.5' : undefined}
                           strokeWidth={isBreadboard ? 1 : isJunction ? 1.8 : 2}
                         />
                         {((!isBreadboard && !isMcu && !isJunction && showPinLabels) || (isHovered && !isJunction)) && (

@@ -1,6 +1,11 @@
 import React from 'react';
 import { formatResistance } from '../../engine/componentMeta';
 import { getNtcResistance } from '../../engine/physics';
+import {
+  getComponentPinMode,
+  getFullPinoutSpec,
+  resolvePinRole,
+} from '../../engine/pinoutCatalog';
 import type {
   CircuitComponent,
   ComponentSimulationResult,
@@ -123,6 +128,57 @@ export const ExtraPartSymbol: React.FC<ExtraPartSymbolProps> = ({
 
     case 'optocoupler': {
       const isOn = isSimulating && !isBurned && simResult?.status === 'on';
+      const isFull = getComponentPinMode(component) === 'full';
+      const spec = isFull ? getFullPinoutSpec('optocoupler') : undefined;
+      if (isFull && spec) {
+        const bw = spec.width;
+        const bh = spec.height;
+        return (
+          <g>
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              return (
+                <line
+                  key={`optf-l-${p.id}`}
+                  x1={isLeft ? -bw / 2 : bw / 2}
+                  y1={p.y}
+                  x2={p.x}
+                  y2={p.y}
+                  stroke={role === 'gnd' ? '#475569' : '#38bdf8'}
+                  strokeWidth={2.5}
+                />
+              );
+            })}
+            <rect x={-bw / 2} y={-bh / 2} width={bw} height={bh} rx={6} fill={isBurned ? '#450a0a' : '#1e293b'} stroke={isOn ? '#38bdf8' : '#64748b'} strokeWidth={2.2} />
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              return (
+                <text
+                  key={`optf-t-${p.id}`}
+                  x={isLeft ? -bw / 2 + 6 : bw / 2 - 6}
+                  y={p.y + 2.8}
+                  textAnchor={isLeft ? 'start' : 'end'}
+                  fontSize={7}
+                  fontWeight={700}
+                  fill={role === 'gnd' ? '#cbd5e1' : '#bae6fd'}
+                  className="select-none font-mono"
+                >
+                  {p.label}
+                </text>
+              );
+            })}
+            <path d={`M -9 ${-bh / 2} A 9 9 0 0 0 9 ${-bh / 2}`} fill="#0f172a" stroke="#64748b" strokeWidth={1.4} />
+            <line x1={0} y1={-bh / 2 + 12} x2={0} y2={bh / 2 - 10} stroke="#38bdf8" strokeWidth={1.1} strokeDasharray="3 3" opacity={0.7} />
+            <text x={0} y={-4} textAnchor="middle" fill="#f8fafc" fontSize={8.5} fontWeight={700} className="select-none font-mono">PC817</text>
+            <text x={0} y={8} textAnchor="middle" fill={isOn ? '#fde047' : '#94a3b8'} fontSize={6.2} fontWeight={600} className="select-none font-mono">
+              DIP-4
+            </text>
+            <circle cx={0} cy={22} r={3} fill={isOn ? '#34d399' : '#334155'} />
+          </g>
+        );
+      }
       return (
         <g>
           <line x1={-60} y1={-20} x2={-40} y2={-20} stroke="#ef4444" strokeWidth={3} />
@@ -184,6 +240,57 @@ export const ExtraPartSymbol: React.FC<ExtraPartSymbolProps> = ({
     case 'reg_78xx': {
       const vOut = properties.outputVoltage === 12 ? 12 : 5;
       const active = isSimulating && !isBurned && simResult?.status === 'ok';
+      const isFull = getComponentPinMode(component) === 'full';
+      const spec = isFull ? getFullPinoutSpec('reg_78xx') : undefined;
+      if (isFull && spec) {
+        const bw = spec.width;
+        const bh = spec.height;
+        return (
+          <g>
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              return (
+                <line
+                  key={`78f-l-${p.id}`}
+                  x1={isLeft ? -bw / 2 : bw / 2}
+                  y1={p.y}
+                  x2={p.x}
+                  y2={p.y}
+                  stroke={role === 'power' ? '#ef4444' : '#475569'}
+                  strokeWidth={2.6}
+                />
+              );
+            })}
+            <rect x={-bw / 2} y={-bh / 2} width={bw} height={16} rx={3} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.4} />
+            <rect x={-bw / 2} y={-bh / 2 + 14} width={bw} height={bh - 14} rx={5} fill={isBurned ? '#450a0a' : '#0f172a'} stroke={active ? '#10b981' : '#64748b'} strokeWidth={2.2} />
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              return (
+                <text
+                  key={`78f-t-${p.id}`}
+                  x={isLeft ? -bw / 2 + 6 : bw / 2 - 6}
+                  y={p.y + 2.8}
+                  textAnchor={isLeft ? 'start' : 'end'}
+                  fontSize={6.5}
+                  fontWeight={700}
+                  fill={role === 'power' ? '#fca5a5' : '#cbd5e1'}
+                  className="select-none font-mono"
+                >
+                  {p.label}
+                </text>
+              );
+            })}
+            <text x={0} y={2} textAnchor="middle" fill={active ? '#6ee7b7' : '#f8fafc'} fontSize={9.5} fontWeight={700} className="select-none font-mono">
+              LM78{vOut === 12 ? '12' : '05'}
+            </text>
+            <text x={0} y={14} textAnchor="middle" fill="#94a3b8" fontSize={6.5} className="select-none font-mono">
+              TO-220 · {vOut}V
+            </text>
+          </g>
+        );
+      }
       return (
         <g>
           <line x1={-60} y1={0} x2={-42} y2={0} stroke="#ef4444" strokeWidth={3} />
@@ -204,6 +311,56 @@ export const ExtraPartSymbol: React.FC<ExtraPartSymbolProps> = ({
     case 'ic_555': {
       const freq = properties.oscFreqHz ?? 1;
       const high = isSimulating && !isBurned && simResult?.status === 'high';
+      const isFull = getComponentPinMode(component) === 'full';
+      const spec = isFull ? getFullPinoutSpec('ic_555') : undefined;
+      if (isFull && spec) {
+        const bw = spec.width;
+        const bh = spec.height;
+        return (
+          <g>
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              return (
+                <line
+                  key={`555-l-${p.id}`}
+                  x1={isLeft ? -bw / 2 : bw / 2}
+                  y1={p.y}
+                  x2={p.x}
+                  y2={p.y}
+                  stroke={role === 'power' ? '#ef4444' : role === 'gnd' ? '#475569' : '#38bdf8'}
+                  strokeWidth={2.5}
+                />
+              );
+            })}
+            <rect x={-bw / 2} y={-bh / 2} width={bw} height={bh} rx={6} fill={isBurned ? '#450a0a' : '#1e293b'} stroke={high ? '#38bdf8' : '#64748b'} strokeWidth={2.2} />
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              return (
+                <text
+                  key={`555-t-${p.id}`}
+                  x={isLeft ? -bw / 2 + 6 : bw / 2 - 6}
+                  y={p.y + 2.6}
+                  textAnchor={isLeft ? 'start' : 'end'}
+                  fontSize={6.6}
+                  fontWeight={700}
+                  fill={role === 'power' ? '#fca5a5' : role === 'gnd' ? '#cbd5e1' : '#bae6fd'}
+                  className="select-none font-mono"
+                >
+                  {p.label}
+                </text>
+              );
+            })}
+            <path d={`M -10 ${-bh / 2} A 10 10 0 0 0 10 ${-bh / 2}`} fill="#0f172a" stroke="#64748b" strokeWidth={1.5} />
+            <text x={0} y={-4} textAnchor="middle" fill="#f8fafc" fontSize={10.5} fontWeight={700} className="select-none font-mono">NE555</text>
+            <text x={0} y={9} textAnchor="middle" fill={high ? '#38bdf8' : '#94a3b8'} fontSize={7.2} fontWeight={600} className="select-none font-mono">
+              DIP-8 · ~{freq}Hz
+            </text>
+            <circle cx={0} cy={22} r={3.5} fill={high ? '#38bdf8' : '#334155'} />
+          </g>
+        );
+      }
       return (
         <g>
           <line x1={-60} y1={-20} x2={-44} y2={-20} stroke="#ef4444" strokeWidth={3} />
@@ -226,11 +383,18 @@ export const ExtraPartSymbol: React.FC<ExtraPartSymbolProps> = ({
     case 'logic_xor': {
       const high = isSimulating && Boolean(simResult?.logicOutput);
       const label = type === 'logic_nand' ? 'NAND' : type === 'logic_nor' ? 'NOR' : 'XOR';
+      const isFull = getComponentPinMode(component) === 'full';
       return (
         <g>
           <line x1={-60} y1={-20} x2={-42} y2={-20} stroke="#94a3b8" strokeWidth={3} />
           <line x1={-60} y1={20} x2={-42} y2={20} stroke="#94a3b8" strokeWidth={3} />
           <line x1={42} y1={0} x2={60} y2={0} stroke={high ? '#10b981' : '#94a3b8'} strokeWidth={3} />
+          {isFull && (
+            <>
+              <line x1={0} y1={-44} x2={0} y2={-30} stroke="#ef4444" strokeWidth={2.5} />
+              <line x1={0} y1={30} x2={0} y2={44} stroke="#475569" strokeWidth={2.5} />
+            </>
+          )}
           <rect x={-42} y={-30} width={84} height={60} rx={8} className="fill-slate-100 dark:fill-slate-900" stroke={high ? '#10b981' : '#64748b'} strokeWidth={2.2} />
           <text x={-2} y={4} textAnchor="middle" className="fill-slate-800 dark:fill-slate-100 font-mono select-none" fontSize={12} fontWeight={700}>
             {label}

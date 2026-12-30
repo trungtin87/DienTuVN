@@ -1,6 +1,8 @@
 import { CATALOG_COMPONENT_DEFS } from './componentMetaCatalog';
+import { CONNECTOR_COMPONENT_DEFS } from './componentMetaConnectors';
 import { EXTENDED_COMPONENT_DEFS } from './componentMetaExtensions';
 import { EXTRA_COMPONENT_DEFS } from './componentMetaExtra';
+import { getComponentPins } from './pinoutCatalog';
 import type {
   CircuitComponent,
   CircuitComponentProperties,
@@ -23,6 +25,7 @@ export type PaletteCategory =
   | 'ac_loads'
   | 'wireless'
   | 'hydraulics'
+  | 'connectors'
   | 'tools';
 
 export interface ComponentDefinition {
@@ -141,6 +144,7 @@ export const COMPONENT_DEFS: Record<ComponentType, ComponentDefinition> = {
   ...EXTRA_COMPONENT_DEFS,
   ...CATALOG_COMPONENT_DEFS,
   ...EXTENDED_COMPONENT_DEFS,
+  ...CONNECTOR_COMPONENT_DEFS,
   // ===== CƠ BẢN & NGUỒN DC =====
   battery_9v: {
     type: 'battery_9v',
@@ -1275,6 +1279,28 @@ export const PALETTE_GROUPS: Array<{
       'submersible_pump_dc',
     ],
   },
+  {
+    id: 'connectors',
+    title: '11. Cổng kết nối & Ổ cắm AC',
+    items: [
+      'jack_audio_35',
+      'jack_dc_barrel',
+      'usb_20',
+      'usb_30',
+      'usb_mini',
+      'usb_micro',
+      'usb_type_c',
+      'lightning_port',
+      'pin_header',
+      'terminal_block',
+      'rj11_jack',
+      'rj45_jack',
+      'ac_plug_1p',
+      'ac_socket_1p',
+      'ac_plug_3p',
+      'ac_socket_3p',
+    ],
+  },
 ];
 
 export const COMPONENT_PALETTE_ORDER: ComponentType[] = PALETTE_GROUPS.flatMap(
@@ -1362,7 +1388,8 @@ export function getPinWorldPosition(
 ): { x: number; y: number; dirX: number; dirY: number } | null {
   const def = COMPONENT_DEFS[component.type];
   if (!def) return null;
-  const pin = def.pins.find((p) => p.id === pinId);
+  const activePins = getComponentPins(component, def.pins);
+  const pin = activePins.find((p) => p.id === pinId);
   if (!pin) return null;
 
   const rad = ((component.rotation % 360) * Math.PI) / 180;

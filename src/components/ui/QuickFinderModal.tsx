@@ -6,6 +6,12 @@ import {
   type PaletteCategory,
 } from '../../engine/componentMeta';
 import type { ComponentType } from '../../engine/types';
+import {
+  getCategoryTitle,
+  getComponentShortName,
+  getUiText,
+} from '../../i18n/translations';
+import { useCircuitStore } from '../../store/useCircuitStore';
 
 interface QuickFinderModalProps {
   open: boolean;
@@ -26,6 +32,8 @@ export const QuickFinderModal: React.FC<QuickFinderModalProps> = ({
   onClose,
   onSelect,
 }) => {
+  const language = useCircuitStore((s) => s.language);
+  const t = getUiText(language).quickFinder;
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -85,7 +93,7 @@ export const QuickFinderModal: React.FC<QuickFinderModalProps> = ({
       onMouseDown={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Tìm linh kiện nhanh"
+      aria-label={t.dialogAria}
     >
       <div
         className="w-full max-w-lg overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
@@ -99,15 +107,15 @@ export const QuickFinderModal: React.FC<QuickFinderModalProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm linh kiện nhanh... (vd: bien ap, cb, relay, lcd)"
+            placeholder={t.placeholder}
             className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
-            aria-label="Từ khóa tìm linh kiện"
+            aria-label={t.inputAria}
           />
           <button
             type="button"
             onClick={onClose}
             className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
-            aria-label="Đóng hộp tìm kiếm"
+            aria-label={t.closeAria}
           >
             <X className="h-4 w-4" />
           </button>
@@ -116,7 +124,7 @@ export const QuickFinderModal: React.FC<QuickFinderModalProps> = ({
         <div className="studio-scroll max-h-[340px] overflow-y-auto p-1.5">
           {results.length === 0 ? (
             <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-              Không tìm thấy linh kiện phù hợp với &ldquo;{query}&rdquo;.
+              {t.empty(query)}
             </p>
           ) : (
             results.map((def, idx) => {
@@ -141,9 +149,13 @@ export const QuickFinderModal: React.FC<QuickFinderModalProps> = ({
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold truncate">{def.name}</span>
+                      <span className="text-sm font-semibold truncate">
+                        {language === 'en'
+                          ? getComponentShortName(def.type, def.name, 'en')
+                          : def.name}
+                      </span>
                       <span className="shrink-0 text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                        {CATEGORY_TITLES[def.category]}
+                        {getCategoryTitle(def.category, CATEGORY_TITLES[def.category], language)}
                       </span>
                     </div>
                     <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
@@ -160,7 +172,7 @@ export const QuickFinderModal: React.FC<QuickFinderModalProps> = ({
         </div>
 
         <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-3.5 py-2 text-[10px] text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
-          <span>↑ ↓ để chọn · Enter để đặt linh kiện · Esc để đóng</span>
+          <span>{t.footerHint}</span>
           <span className="font-mono font-semibold">Shift + Space</span>
         </div>
       </div>

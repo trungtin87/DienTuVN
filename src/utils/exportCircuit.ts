@@ -10,6 +10,7 @@ import {
   isPipeEdge,
   PIPE_MATERIAL_SPECS,
 } from '../engine/hydraulics';
+import { getComponentFrameSize, getComponentPins } from '../engine/pinoutCatalog';
 import type { CircuitComponent, CircuitProject, DrawingTitleBlock } from '../engine/types';
 import { getDefaultDesignatorOffset } from './designator';
 import {
@@ -46,6 +47,7 @@ export function resolveTitleBlock(project: CircuitProject): Required<DrawingTitl
   const tb = project.titleBlock ?? {};
   return {
     organization: tb.organization?.trim() || 'DIENTUVN',
+    subtitle: tb.subtitle !== undefined ? tb.subtitle.trim() : 'BẢN VẼ ĐIỆN & THỦY LỰC',
     drawingTitle: tb.drawingTitle?.trim() || project.project_name || 'Sơ đồ mạch điện & thủy lực',
     drawingCode: tb.drawingCode?.trim() || 'DVN-001',
     revision: tb.revision?.trim() || '1.0',
@@ -435,15 +437,16 @@ export function computeExportBounds(
     const def = COMPONENT_DEFS[c.type];
     const s = c.scale ?? 1;
     const rotMod = ((c.rotation % 180) + 180) % 180;
-    const rawW = (def?.width ?? 64) * s;
-    const rawH = (def?.height ?? 64) * s;
+    const size = def ? getComponentFrameSize(c, def) : { width: 64, height: 64 };
+    const rawW = size.width * s;
+    const rawH = size.height * s;
     const hw = (rotMod === 90 ? rawH : rawW) / 2;
     const hh = (rotMod === 90 ? rawW : rawH) / 2;
     expand(c.x - hw - 14, c.y - hh - 18);
     expand(c.x + hw + 14, c.y + hh + 14);
 
     if (def) {
-      for (const pin of def.pins) {
+      for (const pin of getComponentPins(c, def.pins)) {
         const pt = getPinWorldPosition(c, pin.id);
         if (pt) {
           expand(pt.x - 12, pt.y - 12);
@@ -802,7 +805,7 @@ export function buildExportSvg(
 
     gFrame.appendChild(mk('rect', { x: ox, y: tbY, width: col1W, height: tbHeight, fill: brandBg }));
     gFrame.appendChild(mk('text', { x: ox + col1W / 2, y: tbY + 33, 'text-anchor': 'middle', fill: '#facc15', 'font-size': 16, 'font-weight': 800, 'letter-spacing': '0.08em' }, tb.organization.slice(0, 14)));
-    gFrame.appendChild(mk('text', { x: ox + col1W / 2, y: tbY + 51, 'text-anchor': 'middle', fill: '#bae6fd', 'font-size': 9.2, 'font-weight': 600 }, 'BẢN VẼ ĐIỆN & THỦY LỰC'));
+    gFrame.appendChild(mk('text', { x: ox + col1W / 2, y: tbY + 51, 'text-anchor': 'middle', fill: '#bae6fd', 'font-size': 9.2, 'font-weight': 600 }, tb.subtitle.slice(0, 32)));
     gFrame.appendChild(mk('text', { x: ox + col1W / 2, y: tbY + 66, 'text-anchor': 'middle', fill: '#cbd5e1', 'font-size': 8.2, 'font-family': 'ui-monospace, Menlo, Consolas, monospace' }, `${bom.totalParts} LK · ${bom.totalWires} Dây · ${bom.totalPipes} Ống`));
 
     // Đường kẻ chia cột

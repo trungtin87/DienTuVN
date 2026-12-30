@@ -1,6 +1,12 @@
 import React from 'react';
 import { COMPONENT_DEFS } from '../../engine/componentMeta';
 import { BREADBOARD_LARGE_COLS } from '../../engine/componentMetaCatalog';
+import {
+  getComponentPinMode,
+  getComponentPins,
+  getFullPinoutSpec,
+  resolvePinRole,
+} from '../../engine/pinoutCatalog';
 import type {
   CircuitComponent,
   ComponentSimulationResult,
@@ -416,33 +422,58 @@ export const CatalogPartSymbol: React.FC<CatalogPartSymbolProps> = ({
     case 'breadboard_large':
       return renderBreadboard(BREADBOARD_LARGE_COLS, 'Breadboard Large');
 
-    case 'arduino_uno':
+    case 'arduino_uno': {
+      const isFull = getComponentPinMode(component) === 'full';
+      const spec = isFull ? getFullPinoutSpec('arduino_uno') : undefined;
+      const bw = spec ? spec.width : 164;
+      const bh = spec ? spec.height : 160;
+      const activePins = def ? getComponentPins(component, def.pins) : [];
       return (
         <g>
-          {def?.pins.map((p) => (
-            <line key={p.id} x1={p.x < 0 ? -82 : 82} y1={p.y} x2={p.x} y2={p.y} stroke="#94a3b8" strokeWidth={2.5} />
-          ))}
-          <rect x={-82} y={-80} width={164} height={160} rx={8} fill="#0e7490" stroke="#22d3ee" strokeWidth={2} />
-          <rect x={-26} y={-88} width={52} height={22} rx={3} fill="#cbd5e1" stroke="#475569" strokeWidth={1.5} />
-          <rect x={-22} y={-10} width={44} height={68} rx={3} fill="#0f172a" stroke="#475569" strokeWidth={1.5} />
+          {activePins.map((p) => {
+            const role = resolvePinRole(p);
+            const leadColor =
+              role === 'power' ? '#ef4444' : role === 'gnd' ? '#475569' : role === 'nc' ? '#94a3b8' : '#94a3b8';
+            return (
+              <line
+                key={p.id}
+                x1={p.x < 0 ? -bw / 2 : bw / 2}
+                y1={p.y}
+                x2={p.x}
+                y2={p.y}
+                stroke={leadColor}
+                strokeWidth={role === 'nc' ? 1.8 : 2.5}
+                strokeDasharray={role === 'nc' ? '2 2' : undefined}
+              />
+            );
+          })}
+          <rect x={-bw / 2} y={-bh / 2} width={bw} height={bh} rx={8} fill="#0e7490" stroke="#22d3ee" strokeWidth={2} />
+          <rect x={-26} y={-bh / 2 - 8} width={52} height={22} rx={3} fill="#cbd5e1" stroke="#475569" strokeWidth={1.5} />
+          <rect x={-22} y={-10} width={44} height={Math.min(68, bh / 2 - 20)} rx={3} fill="#0f172a" stroke="#475569" strokeWidth={1.5} />
           <text x={0} y={-42} textAnchor="middle" fontSize={10} fontWeight={700} fill="#ecfeff" className="font-mono select-none">ARDUINO</text>
-          <text x={0} y={-28} textAnchor="middle" fontSize={9} fontWeight={700} fill="#67e8f9" className="font-mono select-none">UNO R3</text>
-          {def?.pins.map((p) => (
-            <text
-              key={`ul-${p.id}`}
-              x={p.x < 0 ? -74 : 74}
-              y={p.y + 3}
-              textAnchor={p.x < 0 ? 'start' : 'end'}
-              fontSize={7.5}
-              fontWeight={700}
-              fill="#f0f9ff"
-              className="font-mono select-none"
-            >
-              {p.label}
-            </text>
-          ))}
+          <text x={0} y={-28} textAnchor="middle" fontSize={9} fontWeight={700} fill="#67e8f9" className="font-mono select-none">
+            {isFull ? 'UNO R3 · 28P' : 'UNO R3'}
+          </text>
+          {activePins.map((p) => {
+            const role = resolvePinRole(p);
+            return (
+              <text
+                key={`ul-${p.id}`}
+                x={p.x < 0 ? -bw / 2 + 6 : bw / 2 - 6}
+                y={p.y + 2.8}
+                textAnchor={p.x < 0 ? 'start' : 'end'}
+                fontSize={isFull ? 6.8 : 7.5}
+                fontWeight={700}
+                fill={role === 'power' ? '#fecaca' : role === 'gnd' ? '#cbd5e1' : role === 'nc' ? '#94a3b8' : '#f0f9ff'}
+                className="font-mono select-none"
+              >
+                {p.label}
+              </text>
+            );
+          })}
         </g>
       );
+    }
 
     case 'power_supply':
       return (
@@ -493,7 +524,54 @@ export const CatalogPartSymbol: React.FC<CatalogPartSymbolProps> = ({
         </g>
       );
 
-    case 'reg_3v3':
+    case 'reg_3v3': {
+      const isFull = getComponentPinMode(component) === 'full';
+      const spec = isFull ? getFullPinoutSpec('reg_3v3') : undefined;
+      if (isFull && spec) {
+        const bw = spec.width;
+        const bh = spec.height;
+        return (
+          <g>
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              return (
+                <line
+                  key={`r33f-l-${p.id}`}
+                  x1={isLeft ? -bw / 2 : bw / 2}
+                  y1={p.y}
+                  x2={p.x}
+                  y2={p.y}
+                  stroke={role === 'power' ? '#ef4444' : '#475569'}
+                  strokeWidth={2.6}
+                />
+              );
+            })}
+            <rect x={-bw / 2} y={-bh / 2} width={bw} height={15} rx={3} fill="#cbd5e1" stroke="#64748b" strokeWidth={1.3} />
+            <rect x={-bw / 2} y={-bh / 2 + 13} width={bw} height={bh - 13} rx={5} fill="#0f172a" stroke="#38bdf8" strokeWidth={2} />
+            {spec.pins.map((p) => {
+              const isLeft = p.x < 0;
+              const role = resolvePinRole(p);
+              return (
+                <text
+                  key={`r33f-t-${p.id}`}
+                  x={isLeft ? -bw / 2 + 6 : bw / 2 - 6}
+                  y={p.y + 2.8}
+                  textAnchor={isLeft ? 'start' : 'end'}
+                  fontSize={6.5}
+                  fontWeight={700}
+                  fill={role === 'power' ? '#fca5a5' : '#cbd5e1'}
+                  className="select-none font-mono"
+                >
+                  {p.label}
+                </text>
+              );
+            })}
+            <text x={0} y={2} textAnchor="middle" fontSize={9} fontWeight={700} fill="#7dd3fc" className="font-mono select-none">LD1117</text>
+            <text x={0} y={14} textAnchor="middle" fontSize={6.8} fontWeight={700} fill="#34d399" className="font-mono select-none">SOT-223 · 3.3V</text>
+          </g>
+        );
+      }
       return (
         <g>
           <line x1={-60} y1={0} x2={-38} y2={0} stroke="#ef4444" strokeWidth={3} />
@@ -504,6 +582,7 @@ export const CatalogPartSymbol: React.FC<CatalogPartSymbolProps> = ({
           <text x={0} y={10} textAnchor="middle" fontSize={8.5} fontWeight={700} fill="#34d399" className="font-mono select-none">3.3V</text>
         </g>
       );
+    }
 
     default:
       return (

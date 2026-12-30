@@ -50,16 +50,19 @@ import type {
 } from '../engine/types';
 import {
   loadAutoRouteFromStorage,
+  loadLanguageFromStorage,
   loadProjectFromStorage,
   loadSavedGroups,
   loadThemeFromStorage,
   parseGroupJson,
   saveAutoRouteToStorage,
+  saveLanguageToStorage,
   saveProjectToStorage,
   saveSavedGroups,
   saveThemeToStorage,
   syncOutdatedPresetGroups,
 } from '../utils/storage';
+import type { AppLanguage } from '../i18n/translations';
 
 export const GRID_SIZE = 20;
 const MAX_HISTORY = 40;
@@ -204,6 +207,7 @@ interface CircuitState {
   history: Snapshot[];
   future: Snapshot[];
   theme: 'light' | 'dark';
+  language: AppLanguage;
   showPinLabels: boolean;
   showThermalOverlay: boolean;
   toastMessage: { text: string; tone: 'info' | 'success' | 'error' } | null;
@@ -212,6 +216,8 @@ interface CircuitState {
   setProjectName: (name: string) => void;
   setTheme: (theme: 'light' | 'dark') => void;
   toggleTheme: () => void;
+  setLanguage: (language: AppLanguage) => void;
+  toggleLanguage: () => void;
   toggleShowPinLabels: () => void;
   toggleThermalOverlay: () => void;
   toggleBuzzerMute: () => void;
@@ -392,8 +398,12 @@ const initialAutoRoute: boolean =
 const initialTheme: 'light' | 'dark' =
   typeof window !== 'undefined' ? loadThemeFromStorage() : 'light';
 
+const initialLanguage: AppLanguage =
+  typeof window !== 'undefined' ? loadLanguageFromStorage() : 'vi';
+
 const DEFAULT_TITLE_BLOCK: DrawingTitleBlock = {
   organization: 'DIENTUVN',
+  subtitle: 'BẢN VẼ ĐIỆN & THỦY LỰC',
   drawingTitle: '',
   drawingCode: 'DVN-001',
   revision: '1.0',
@@ -472,6 +482,7 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   history: [],
   future: [],
   theme: initialTheme,
+  language: initialLanguage,
   showPinLabels: true,
   showThermalOverlay: false,
   toastMessage: null,
@@ -493,6 +504,19 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
   toggleTheme: () => {
     const next = get().theme === 'dark' ? 'light' : 'dark';
     get().setTheme(next);
+  },
+
+  setLanguage: (language) => {
+    set({ language });
+    if (typeof window !== 'undefined') {
+      saveLanguageToStorage(language);
+      document.documentElement.lang = language;
+    }
+  },
+
+  toggleLanguage: () => {
+    const next: AppLanguage = get().language === 'vi' ? 'en' : 'vi';
+    get().setLanguage(next);
   },
 
   toggleShowPinLabels: () => set((s) => ({ showPinLabels: !s.showPinLabels })),

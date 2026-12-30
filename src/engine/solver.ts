@@ -14,6 +14,7 @@ import {
   type WirelessRxState,
 } from './coupling';
 import { buildCircuitGraph, type CircuitGraph } from './graph';
+import { getComponentPinMode } from './pinoutCatalog';
 import {
   computeActualMotorRpm,
   computeComponentSteadyTemp,
@@ -60,7 +61,7 @@ const V_LOGIC_HIGH = 5.0;
 const V_BJT_BE_ON = 0.65;
 const V_BJT_CE_SAT = 0.2;
 const CURRENT_DISPLAY_EPS = 1e-5;
-const WIRE_ANIM_EPS = 1e-6;
+const WIRE_ANIM_EPS = 1e-7;
 const SHORT_CIRCUIT_AMPS = 2.0;
 
 const MCU_DIGITAL_PINS: McuDigitalPin[] = ['d2', 'd3', 'd4', 'd5'];
@@ -631,7 +632,13 @@ function solveFixedTopology(
         });
       }
     } else if (isProgrammableChip(comp) && !comp.properties.burned) {
-      const n5 = graph.pinToNode[getPinKey(comp.id, 'v5')] ?? graph.pinToNode[getPinKey(comp.id, '5v')] ?? graph.pinToNode[getPinKey(comp.id, '3v3')];
+      const n5 =
+        graph.pinToNode[getPinKey(comp.id, 'v5')] ??
+        graph.pinToNode[getPinKey(comp.id, '5v')] ??
+        graph.pinToNode[getPinKey(comp.id, 'v33')] ??
+        graph.pinToNode[getPinKey(comp.id, 'v3v3')] ??
+        graph.pinToNode[getPinKey(comp.id, '3v3')] ??
+        graph.pinToNode[getPinKey(comp.id, 'vin')];
       const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
       const isUsb = Boolean(comp.properties.usbPowered);
       const isPowered = isUsb || Boolean(logicStates[comp.id]);
@@ -999,11 +1006,25 @@ function solveFixedTopology(
         const n2 = graph.pinToNode[getPinKey(comp.id, 'in2')];
         stampConductance(n1, ground, 1 / R_INPUT_HIGHZ);
         stampConductance(n2, ground, 1 / R_INPUT_HIGHZ);
+        if (getComponentPinMode(comp) === 'full') {
+          const nVcc = graph.pinToNode[getPinKey(comp.id, 'vcc')];
+          const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
+          if (nVcc !== undefined && nGnd !== undefined && nVcc !== nGnd) {
+            stampConductance(nVcc, nGnd, 1 / 1000);
+          }
+        }
         break;
       }
       case 'logic_not': {
         const n1 = graph.pinToNode[getPinKey(comp.id, 'in1')];
         stampConductance(n1, ground, 1 / R_INPUT_HIGHZ);
+        if (getComponentPinMode(comp) === 'full') {
+          const nVcc = graph.pinToNode[getPinKey(comp.id, 'vcc')];
+          const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
+          if (nVcc !== undefined && nGnd !== undefined && nVcc !== nGnd) {
+            stampConductance(nVcc, nGnd, 1 / 1000);
+          }
+        }
         break;
       }
       case 'mcu': {
@@ -1657,6 +1678,8 @@ export function solveCircuitSinglePass(
         const nVcc = isProgrammableChip(comp)
           ? graph.pinToNode[getPinKey(comp.id, 'v5')] ??
             graph.pinToNode[getPinKey(comp.id, '5v')] ??
+            graph.pinToNode[getPinKey(comp.id, 'v33')] ??
+            graph.pinToNode[getPinKey(comp.id, 'v3v3')] ??
             graph.pinToNode[getPinKey(comp.id, '3v3')] ??
             graph.pinToNode[getPinKey(comp.id, 'vin')]
           : graph.pinToNode[getPinKey(comp.id, 'vcc')];
@@ -1809,11 +1832,28 @@ export function solveCircuitSinglePass(
         comp.type === 'logic_nor' ||
         comp.type === 'logic_xor'
       ) {
+        // Neu cong logic o che do du chan va da dau ca VCC & GND vao mach thi kiem tra nguon cap
+        let gatePowered = true;
+        if (getComponentPinMode(comp) === 'full') {
+          const nVcc = graph.pinToNode[getPinKey(comp.id, 'vcc')];
+          const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
+          const vccWired = nVcc !== undefined && (graph.nodeToPins[nVcc]?.length ?? 0) > 1;
+          const gndWired = nGnd !== undefined && (graph.nodeToPins[nGnd]?.length ?? 0) > 1;
+          if (vccWired || gndWired) {
+            const vDiff =
+              nVcc !== undefined && nGnd !== undefined
+                ? Math.abs((solved.nodeVoltages[nVcc] ?? 0) - (solved.nodeVoltages[nGnd] ?? 0))
+                : 0;
+            gatePowered = vDiff >= 2.0;
+          }
+        }
         const n1 = graph.pinToNode[getPinKey(comp.id, 'in1')];
         const v1 = n1 !== undefined ? solved.nodeVoltages[n1] ?? 0 : 0;
         const a = v1 > LOGIC_THRESHOLD_V;
         let nextOut = false;
-        if (comp.type === 'logic_not') {
+        if (!gatePowered) {
+          nextOut = false;
+        } else if (comp.type === 'logic_not') {
           nextOut = !a;
         } else {
           const n2 = graph.pinToNode[getPinKey(comp.id, 'in2')];
@@ -3018,23 +3058,33 @@ export function solveCircuitSinglePass(
         peGrounded: true,
       };
     } else if (comp.type === 'plc_unit') {
+      const isFull = getComponentPinMode(comp) === 'full';
       const k24 = getPinKey(comp.id, 'v24');
       const kGnd = getPinKey(comp.id, 'gnd');
       const v24 = pinVoltages[k24] ?? 0;
       const vGnd = pinVoltages[kGnd] ?? 0;
       resPins.v24 = v24;
       resPins.gnd = vGnd;
+      if (isFull) {
+        resPins.pe = pinVoltages[getPinKey(comp.id, 'pe')] ?? 0;
+        resPins.com1 = pinVoltages[getPinKey(comp.id, 'com1')] ?? 0;
+        resPins.com2 = pinVoltages[getPinKey(comp.id, 'com2')] ?? 0;
+        resPins.ai0 = pinVoltages[getPinKey(comp.id, 'ai0')] ?? 0;
+        resPins.aq0 = 0;
+        resPins.nc = 0;
+      }
       const powered = Math.abs(v24 - vGnd) >= 12;
       const running = comp.properties.plcRunning !== false;
+      const ioCount = isFull ? 6 : 4;
       const ixVals: boolean[] = [];
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < ioCount; i++) {
         const ki = getPinKey(comp.id, `ix${i}`);
         const vi = pinVoltages[ki] ?? 0;
         resPins[`ix${i}`] = vi;
         ixVals.push(vi >= 10);
       }
       const plcOutputs: Record<string, boolean> = {};
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < ioCount; i++) {
         const outHi = powered && running && (ixVals[i] || i === 0);
         plcOutputs[`%QX0.${i}`] = outHi;
         resPins[`qx${i}`] = outHi ? 24 : 0;

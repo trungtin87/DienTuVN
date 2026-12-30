@@ -23,7 +23,7 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
-          'assets/aistudio/Gemini_Generated_Image_abf166565356c5cc_ae75cb0a.png',
+          'assets/aistudio/file_00000000d040921281aea225122ea7fc_0d242b0a.png',
         ],
         manifest: {
           id: base,

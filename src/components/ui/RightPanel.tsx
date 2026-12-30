@@ -38,6 +38,16 @@ import {
   WIRE_COLORS,
 } from '../../engine/componentMeta';
 import {
+  getCategoryTitle,
+  getComponentShortName,
+  getUiText,
+} from '../../i18n/translations';
+import { getComponentWikiGuide } from '../../i18n/wikiGuides';
+import {
+  loadWikiFontSizeFromStorage,
+  saveWikiFontSizeToStorage,
+} from '../../utils/storage';
+import {
   computeMotorSpecs,
   computeWireResistanceOhm,
   DEFAULT_WIRE_GAUGE,
@@ -73,6 +83,13 @@ import type {
   WireGauge,
   WirelessProtocol,
 } from '../../engine/types';
+import {
+  clampDynamicPinCount,
+  getComponentPinMode,
+  getFullPinoutSpec,
+  hasFullPinout,
+  isDynamicPinConnector,
+} from '../../engine/pinoutCatalog';
 import { useCircuitStore } from '../../store/useCircuitStore';
 import { exportGroupToFile } from '../../utils/storage';
 import { getDefaultDesignatorOffset } from '../../utils/designator';
@@ -601,11 +618,21 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     setCodeDrawerOpen,
     openPlcDrawer,
     loadProject,
+    language,
     showToast,
   } = useCircuitStore();
+  const t = getUiText(language).rightPanel;
 
   const [tab, setTab] = useState<'palette' | 'inspector'>('palette');
   const [wikiOpen, setWikiOpen] = useState(true);
+  const [wikiFontSize, setWikiFontSize] = useState<number>(() => loadWikiFontSizeFromStorage());
+  const adjustWikiFontSize = (delta: number) => {
+    setWikiFontSize((prev) => {
+      const next = Math.min(18, Math.max(11, prev + delta));
+      saveWikiFontSizeToStorage(next);
+      return next;
+    });
+  };
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [paletteQuery, setPaletteQuery] = useState('');
   const [newGroupName, setNewGroupName] = useState('');
@@ -676,7 +703,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const handleQuickAdd = (type: ComponentType) => {
     const offset = (components.length % 5) * 40;
     addComponent(type, 460 + offset, 280 + offset);
-    showToast(`Đã thêm ${COMPONENT_DEFS[type].shortName} vào vùng vẽ.`, 'info');
+    const label = getComponentShortName(type, COMPONENT_DEFS[type].shortName, language);
+    showToast(
+      language === 'en' ? `Added ${label} to canvas.` : `Đã thêm ${label} vào vùng vẽ.`,
+      'info'
+    );
   };
 
   const handleImportGroupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -703,8 +734,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             type="text"
             value={paletteQuery}
             onChange={(e) => setPaletteQuery(e.target.value)}
-            placeholder="Lọc nhanh linh kiện (esp32, oled, relay...)"
-            aria-label="Lọc linh kiện trong bảng"
+            placeholder={t.filterPlaceholder}
+            aria-label={t.filterAria}
             className="w-full min-h-[36px] rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 pr-10 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
           {trimmed && (
@@ -713,7 +744,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               onClick={() => setPaletteQuery('')}
               className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
             >
-              Xóa
+              {t.clearFilter}
             </button>
           )}
         </div>
@@ -721,8 +752,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           type="button"
           onClick={onOpenFinder}
           className="inline-flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 cursor-pointer"
-          title="Tìm nhanh (Shift+Space)"
-          aria-label="Mở hộp tìm nhanh linh kiện"
+          title="Shift+Space"
+          aria-label={t.filterAria}
         >
           <Search className="h-4 w-4" />
         </button>
@@ -731,16 +762,18 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       {trimmed ? (
         <div className="space-y-2">
           <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
-            Tìm thấy {filteredDefs.length} linh kiện
-            {filteredDefs.length > 60 ? ' (hiển thị 60 kết quả đầu)' : ''}
+            {t.foundCount(filteredDefs.length)}
+            {filteredDefs.length > 60 ? t.firstSixtyNote : ''}
           </p>
           {shownDefs.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-              Không tìm thấy linh kiện phù hợp.
+              {t.noMatch}
             </p>
           ) : (
             <div className="grid grid-cols-2 gap-1.5">
-              {shownDefs.map((def) => (
+              {shownDefs.map((def) => {
+                const displayName = getComponentShortName(def.type, def.shortName, language);
+                return (
                 <button
                   key={def.type}
                   type="button"
@@ -751,17 +784,18 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   }}
                   onClick={() => handleQuickAdd(def.type)}
                   className="flex flex-col items-center gap-1.5 rounded-lg border border-slate-200 bg-white p-2.5 text-center transition-colors hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-700/80 dark:bg-slate-900/70 dark:hover:border-sky-600 dark:hover:bg-sky-950/40 cursor-pointer"
-                  aria-label={`Thêm ${def.name}`}
+                  aria-label={t.addAria(displayName)}
                   title={def.name}
                 >
                   <span className="flex h-9 w-9 items-center justify-center rounded-md bg-slate-50 dark:bg-slate-800/80">
                     <MiniPartIcon type={def.type} />
                   </span>
                   <span className="text-xs font-medium text-slate-800 dark:text-slate-200 leading-tight line-clamp-2">
-                    {def.shortName}
+                    {displayName}
                   </span>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -788,7 +822,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 ) : (
                   <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
                 )}
-                {group.title}
+                {getCategoryTitle(group.id, group.title, language)}
               </span>
               <span className="font-mono text-[10px] font-medium text-slate-400">
                 {group.items.length}
@@ -798,6 +832,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               <div className="grid grid-cols-2 gap-1.5 p-2 pt-0.5">
                 {group.items.map((type) => {
                   const def = COMPONENT_DEFS[type];
+                  const displayName = getComponentShortName(type, def.shortName, language);
                   return (
                     <button
                       key={type}
@@ -809,13 +844,13 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       }}
                       onClick={() => handleQuickAdd(type)}
                       className="flex flex-col items-center gap-1.5 rounded-lg border border-slate-200 bg-white p-2.5 text-center transition-colors hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-700/80 dark:bg-slate-900/70 dark:hover:border-sky-600 dark:hover:bg-sky-950/40 cursor-pointer"
-                      aria-label={`Thêm ${def.name}`}
+                      aria-label={t.addAria(displayName)}
                     >
                       <span className="flex h-9 w-9 items-center justify-center rounded-md bg-slate-50 dark:bg-slate-800/80">
                         <MiniPartIcon type={type} />
                       </span>
                       <span className="text-xs font-medium text-slate-800 dark:text-slate-200 leading-tight">
-                        {def.shortName}
+                        {displayName}
                       </span>
                     </button>
                   );
@@ -833,7 +868,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
             <Layers className="h-3.5 w-3.5 text-indigo-500" />
-            Thư viện cục bộ ({savedGroups.length})
+            {t.localLibrary} ({savedGroups.length})
           </span>
           <div className="flex items-center gap-1">
             <button
@@ -841,19 +876,19 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               onClick={() => saveProjectToLibrary(projectName)}
               disabled={components.length === 0}
               className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10.5px] font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer"
-              title="Lưu toàn bộ mạch hiện tại vào thư viện cục bộ để kéo lại như một nhóm"
+              title={t.saveProjectTitle}
             >
               <Save className="h-3 w-3" />
-              <span>Lưu dự án</span>
+              <span>{t.saveProject}</span>
             </button>
             <button
               type="button"
               onClick={() => groupFileInputRef.current?.click()}
               className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[10.5px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
-              title="Nhập nhóm linh kiện từ tệp JSON"
+              title={t.importGroupTitle}
             >
               <Upload className="h-3 w-3" />
-              <span>Nhập</span>
+              <span>{language === 'en' ? 'Import' : 'Nhập'}</span>
             </button>
           </div>
           <input
@@ -1533,7 +1568,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                {def.name}
+                {language === 'en' ? getComponentShortName(selectedComp.type, def.name, 'en') : def.name}
               </h3>
               <button
                 type="button"
@@ -1544,14 +1579,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
                 }`}
                 aria-expanded={wikiOpen}
-                aria-label="Thông tin & Wiki linh kiện"
-                title="Xem/ẩn thông tin Wiki linh kiện"
+                aria-label={language === 'en' ? 'Component guide & Wiki' : 'Thông tin & Wiki linh kiện'}
+                title={language === 'en' ? 'Toggle component Wiki guide' : 'Xem/ẩn thông tin Wiki linh kiện'}
               >
                 <Info className="h-3.5 w-3.5" />
               </button>
             </div>
             <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {selectedComp.id} · Góc {selectedComp.rotation}°
+              {selectedComp.id} · {language === 'en' ? 'Angle' : 'Góc'} {selectedComp.rotation}°
             </p>
           </div>
           <div className="flex items-center gap-0.5 shrink-0">
@@ -1559,8 +1594,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               type="button"
               onClick={() => rotateComponent(selectedComp.id)}
               className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              aria-label="Xoay 90 độ"
-              title="Xoay 90° (R)"
+              aria-label={language === 'en' ? 'Rotate 90 degrees' : 'Xoay 90 độ'}
+              title={language === 'en' ? 'Rotate 90° (R)' : 'Xoay 90° (R)'}
             >
               <RotateCw className="h-4 w-4" />
             </button>
@@ -1568,8 +1603,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               type="button"
               onClick={() => duplicateComponent(selectedComp.id)}
               className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              aria-label="Nhân bản linh kiện"
-              title="Nhân bản"
+              aria-label={language === 'en' ? 'Duplicate component' : 'Nhân bản linh kiện'}
+              title={language === 'en' ? 'Duplicate' : 'Nhân bản'}
             >
               <Copy className="h-4 w-4" />
             </button>
@@ -1577,8 +1612,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               type="button"
               onClick={deleteSelected}
               className="rounded-lg p-1.5 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
-              aria-label="Xóa linh kiện"
-              title="Xóa (Delete)"
+              aria-label={language === 'en' ? 'Delete component' : 'Xóa linh kiện'}
+              title={language === 'en' ? 'Delete' : 'Xóa (Delete)'}
             >
               <Trash2 className="h-4 w-4" />
             </button>
@@ -1589,10 +1624,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
         {(props.burned || simComp?.thermalState === 'overheated') && (
           <div className="rounded-lg border border-red-300 bg-red-50 p-2.5 text-xs text-red-800 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-200 space-y-2">
             <p className="font-semibold">
-              {props.burned ? 'Linh kiện đã cháy / hở mạch' : 'Cảnh báo quá tải nhiệt!'}
+              {props.burned
+                ? language === 'en' ? 'Component burned / open circuit' : 'Linh kiện đã cháy / hở mạch'
+                : language === 'en' ? 'Overheat warning!' : 'Cảnh báo quá tải nhiệt!'}
             </p>
             <p className="text-[11px] leading-snug">
-              {props.burnReason ?? simComp?.burnReason ?? 'Công suất hoặc điện áp vượt giới hạn định mức.'}
+              {props.burnReason ?? simComp?.burnReason ?? (language === 'en' ? 'Power or voltage exceeded rating.' : 'Công suất hoặc điện áp vượt giới hạn định mức.')}
             </p>
             {props.burned && (
               <button
@@ -1601,7 +1638,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-red-600 py-1.5 text-xs font-semibold text-white hover:bg-red-700 cursor-pointer"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                <span>Thay linh kiện mới</span>
+                <span>{language === 'en' ? 'Replace part' : 'Thay linh kiện mới'}</span>
               </button>
             )}
           </div>
@@ -1611,13 +1648,13 @@ export const RightPanel: React.FC<RightPanelProps> = ({
         {SMD_SUPPORTED_TYPES.has(selectedComp.type) && (
           <div>
             <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              Kiểu chân hiển thị
+              {language === 'en' ? 'Footprint style' : 'Kiểu chân hiển thị'}
             </p>
             <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
               {(
                 [
-                  { id: 'tht', label: 'THT / Thường' },
-                  { id: 'smd', label: 'SMD / Dán' },
+                  { id: 'tht', label: language === 'en' ? 'THT / Standard' : 'THT / Thường' },
+                  { id: 'smd', label: language === 'en' ? 'SMD / Surface' : 'SMD / Dán' },
                 ] as Array<{ id: MountStyle; label: string }>
               ).map((opt) => (
                 <button
@@ -1639,30 +1676,112 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           </div>
         )}
 
-        {/* Integrated Component Wiki Card */}
-        {wikiOpen && (
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] leading-snug dark:border-slate-800 dark:bg-slate-800/50 space-y-1.5">
-            <p className="text-slate-700 dark:text-slate-200">
-              <span className="font-semibold text-slate-900 dark:text-white">Nhiệm vụ: </span>
-              {def.function}
-            </p>
-            <p className="text-slate-600 dark:text-slate-300">
-              <span className="font-semibold text-slate-800 dark:text-slate-100">Ứng dụng: </span>
-              {def.application}
-            </p>
-            {def.safetyNote && (
-              <div className="mt-1 flex items-start gap-1.5 rounded-md border border-amber-300/80 bg-amber-50 p-1.5 text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                <span>{def.safetyNote}</span>
+        {/* Integrated Beginner-Friendly Component Wiki Card with Font Size Control */}
+        {wikiOpen && (() => {
+          const wiki = getComponentWikiGuide(def, language);
+          const isEn = language === 'en';
+          return (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-800/50 space-y-2">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 pb-1.5 dark:border-slate-700/70">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-sky-700 dark:text-sky-300">
+                  {isEn ? 'Beginner Guide (Wiki)' : 'Cẩm nang người mới (Wiki)'}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => adjustWikiFontSize(-1)}
+                    disabled={wikiFontSize <= 11}
+                    className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+                    title={isEn ? 'Decrease Wiki font size' : 'Giảm cỡ chữ Wiki'}
+                    aria-label={isEn ? 'Decrease Wiki font size' : 'Giảm cỡ chữ Wiki'}
+                  >
+                    A-
+                  </button>
+                  <span className="min-w-[26px] text-center font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                    {wikiFontSize}px
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => adjustWikiFontSize(1)}
+                    disabled={wikiFontSize >= 18}
+                    className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+                    title={isEn ? 'Increase Wiki font size' : 'Tăng cỡ chữ Wiki'}
+                    aria-label={isEn ? 'Increase Wiki font size' : 'Tăng cỡ chữ Wiki'}
+                  >
+                    A+
+                  </button>
+                </div>
               </div>
-            )}
-          </div>
-        )}
+
+              <div
+                style={{ fontSize: `${wikiFontSize}px`, lineHeight: 1.55 }}
+                className="space-y-2 text-slate-700 dark:text-slate-200"
+              >
+                <div className="rounded-md bg-sky-50/90 p-2 text-sky-950 border border-sky-200/70 dark:bg-sky-950/40 dark:text-sky-100 dark:border-sky-800/60">
+                  <span className="font-semibold">
+                    {isEn ? 'Think of it like: ' : 'Hiểu nôm na: '}
+                  </span>
+                  {wiki.analogy}
+                </div>
+
+                <p>
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    {isEn ? 'What it does: ' : 'Nhiệm vụ: '}
+                  </span>
+                  {wiki.summary}
+                </p>
+
+                <p className="text-slate-600 dark:text-slate-300">
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">
+                    {isEn ? 'How it works: ' : 'Nguyên lý dễ hiểu: '}
+                  </span>
+                  {wiki.howItWorks}
+                </p>
+
+                <div>
+                  <p className="font-semibold text-slate-900 dark:text-white">
+                    {isEn ? 'How to wire (step by step):' : 'Cách đấu nối từng bước:'}
+                  </p>
+                  <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
+                    {wiki.wiringSteps.map((step, idx) => (
+                      <li key={idx}>{step}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div>
+                  <p className="font-semibold text-amber-800 dark:text-amber-300">
+                    {isEn ? 'Common beginner mistakes:' : 'Lỗi người mới hay gặp:'}
+                  </p>
+                  <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-600 dark:text-slate-300">
+                    {wiki.commonMistakes.map((mistake, idx) => (
+                      <li key={idx}>{mistake}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <p className="text-slate-600 dark:text-slate-300">
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">
+                    {isEn ? 'Common uses: ' : 'Ứng dụng thực tế: '}
+                  </span>
+                  {wiki.application}
+                </p>
+
+                {wiki.safetyNote && (
+                  <div className="mt-1 flex items-start gap-1.5 rounded-md border border-amber-300/80 bg-amber-50 p-2 text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200">
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <span>{wiki.safetyNote}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Custom label */}
         <div>
           <label htmlFor="insp-label" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-            Nhãn hiển thị
+            {language === 'en' ? 'Display label' : 'Nhãn hiển thị'}
           </label>
           <input
             id="insp-label"
@@ -1760,6 +1879,191 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             onNotify={showToast}
           />
         )}
+
+        {/* Chọn chế độ chân linh kiện: Rút gọn (tương thích mạch cũ) / Đủ chân thực tế */}
+        {hasFullPinout(selectedComp.type) && (() => {
+          const pinMode = getComponentPinMode(selectedComp);
+          const fullSpec = getFullPinoutSpec(selectedComp.type);
+          const compactCount = def.pins.length;
+          const fullCount = fullSpec?.pins.length ?? compactCount;
+          return (
+            <div className="rounded-lg border border-sky-200 bg-sky-50/50 p-2.5 dark:border-sky-900/60 dark:bg-sky-950/30 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-semibold text-slate-800 dark:text-slate-100">
+                  {t.pinMode}
+                </span>
+                <span className="rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-700 dark:bg-sky-900/70 dark:text-sky-200">
+                  {t.pinCountBadge(pinMode === 'full' ? fullCount : compactCount)}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateComponentProperties(selectedComp.id, { pinMode: 'compact' })
+                  }
+                  className={`rounded-md border px-2 py-1.5 text-[11px] font-semibold transition ${
+                    pinMode === 'compact'
+                      ? 'border-sky-600 bg-sky-600 text-white shadow-xs'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                  }`}
+                >
+                  {t.compactMode(compactCount)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateComponentProperties(selectedComp.id, { pinMode: 'full' })
+                  }
+                  className={`rounded-md border px-2 py-1.5 text-[11px] font-semibold transition ${
+                    pinMode === 'full'
+                      ? 'border-sky-600 bg-sky-600 text-white shadow-xs'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                  }`}
+                >
+                  {t.fullMode(fullCount)}
+                </button>
+              </div>
+              {fullSpec?.note && (
+                <p className="text-[10px] leading-snug text-slate-600 dark:text-slate-400">
+                  {fullSpec.note}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[9.5px] font-medium text-slate-600 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full border border-red-500 bg-red-100" />
+                  {t.rolePower}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full border border-slate-600 bg-slate-300" />
+                  {t.roleGnd}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full border border-sky-600 bg-white" />
+                  {t.roleSignal}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full border border-dashed border-slate-400 bg-slate-100" />
+                  {t.roleNc}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Tùy chỉnh số chân động cho Jack/Header (2–24P) và Cọc domino (2–12P) */}
+        {isDynamicPinConnector(selectedComp.type) && (() => {
+          const isDomino = selectedComp.type === 'terminal_block';
+          const minPins = 2;
+          const maxPins = isDomino ? 12 : 24;
+          const currentPins = clampDynamicPinCount(
+            selectedComp.type,
+            selectedComp.properties.pinCount
+          );
+          const presets = isDomino
+            ? [2, 3, 4, 6, 8, 10, 12]
+            : [2, 3, 4, 6, 8, 10, 12, 16, 20, 24];
+          return (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-2.5 dark:border-amber-900/60 dark:bg-amber-950/30 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-semibold text-slate-800 dark:text-slate-100">
+                  {isDomino ? t.terminalPoleCount : t.headerPinCount}
+                </span>
+                <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-800 dark:bg-amber-900/70 dark:text-amber-200">
+                  {t.pinCountBadge(currentPins)}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {presets.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() =>
+                      updateComponentProperties(selectedComp.id, { pinCount: n })
+                    }
+                    className={`rounded border px-2 py-1 font-mono text-[10.5px] font-semibold transition ${
+                      currentPins === n
+                        ? 'border-amber-600 bg-amber-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                    }`}
+                  >
+                    {n}P
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[10.5px] text-slate-600 dark:text-slate-400">
+                  {t.customRange(minPins, maxPins)}
+                </label>
+                <input
+                  type="number"
+                  min={minPins}
+                  max={maxPins}
+                  value={currentPins}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (!Number.isFinite(v)) return;
+                    const clamped = clampDynamicPinCount(selectedComp.type, v);
+                    updateComponentProperties(selectedComp.id, { pinCount: clamped });
+                  }}
+                  className="w-16 rounded border border-slate-300 bg-white px-2 py-0.5 text-center font-mono text-[11px] font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Chọn kiểu đầu nối Đực (Male) / Cái (Female) cho cổng tín hiệu & jack kết nối */}
+        {[
+          'jack_audio_35',
+          'jack_dc_barrel',
+          'usb_20',
+          'usb_30',
+          'usb_mini',
+          'usb_micro',
+          'usb_type_c',
+          'lightning_port',
+          'pin_header',
+          'rj11_jack',
+          'rj45_jack',
+        ].includes(selectedComp.type) && (() => {
+          const gender = selectedComp.properties.gender === 'male' ? 'male' : 'female';
+          return (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50 space-y-1.5">
+              <span className="block text-[11.5px] font-semibold text-slate-800 dark:text-slate-100">
+                {t.connectorGender}
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateComponentProperties(selectedComp.id, { gender: 'male' })
+                  }
+                  className={`rounded-md border px-2 py-1.5 text-[11px] font-semibold transition ${
+                    gender === 'male'
+                      ? 'border-amber-600 bg-amber-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                  }`}
+                >
+                  {t.male}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateComponentProperties(selectedComp.id, { gender: 'female' })
+                  }
+                  className={`rounded-md border px-2 py-1.5 text-[11px] font-semibold transition ${
+                    gender === 'female'
+                      ? 'border-sky-600 bg-sky-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                  }`}
+                >
+                  {t.female}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Công tắc nguồn USB 5V cho các bo vi điều khiển */}
         {(selectedComp.type === 'mcu' ||
@@ -4936,7 +5240,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
-              Linh kiện
+              {t.tabComponents}
             </button>
             <button
               type="button"
@@ -4947,14 +5251,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
-              Thuộc tính
+              {t.tabProperties}
             </button>
             <button
               type="button"
               onClick={onToggleDesktop}
               className="inline-flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
-              aria-label="Thu gọn bảng bên phải"
-              title="Thu gọn bảng để mở rộng vùng mạch"
+              aria-label={t.collapsePanel}
+              title={t.collapsePanel}
             >
               <PanelRightClose className="h-4 w-4" />
             </button>
@@ -4975,20 +5279,20 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             <button
               type="button"
               onPointerDown={startMobileSheetResize}
-              aria-label="Kéo lên/xuống đổi chiều cao hoặc chạm để thu gọn bảng"
+              aria-label={t.collapsePanel}
               className="flex w-full shrink-0 touch-none items-center justify-center py-2.5 cursor-row-resize"
             >
               <span className="h-1 w-12 rounded-full bg-slate-300 dark:bg-slate-600" />
             </button>
             <div className="flex items-center justify-between px-3 pb-2 border-b border-slate-100 dark:border-slate-800">
               <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                {tab === 'palette' ? 'Danh mục linh kiện' : 'Thuộc tính đang chọn'}
+                {tab === 'palette' ? t.mobilePaletteTitle : t.mobileInspectorTitle}
               </span>
               <button
                 type="button"
                 onClick={() => onMobileOpenChange(false)}
                 className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 cursor-pointer"
-                aria-label="Đóng bảng"
+                aria-label={t.closePanel}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -5017,7 +5321,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              Linh kiện
+              {t.tabComponents}
             </button>
             <button
               type="button"
@@ -5035,7 +5339,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              Thuộc tính
+              {t.tabProperties}
             </button>
           </div>
           <button
@@ -5043,9 +5347,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             onClick={() => onMobileOpenChange(!mobileOpen)}
             className="inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
             aria-expanded={mobileOpen}
-            aria-label={mobileOpen ? 'Thu gọn bảng' : 'Mở rộng bảng'}
+            aria-label={mobileOpen ? t.collapsePanel : t.expandPanel}
           >
-            <span>{mobileOpen ? 'Thu gọn' : 'Mở bảng'}</span>
+            <span>{mobileOpen ? t.collapsePanel : t.expandPanel}</span>
             {mobileOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
           </button>
         </div>

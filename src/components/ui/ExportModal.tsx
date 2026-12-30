@@ -31,6 +31,7 @@ import {
   type RenderedExportBundle,
 } from '../../utils/exportCircuit';
 import { useCircuitStore } from '../../store/useCircuitStore';
+import { getUiText } from '../../i18n/translations';
 import { exportProjectToFile } from '../../utils/storage';
 import { RangeNumberInput } from './RangeNumberInput';
 
@@ -59,6 +60,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [pngNotice, setPngNotice] = useState<{ tone: 'info' | 'warning'; text: string } | null>(null);
 
   const storeTitleBlock = useCircuitStore((s) => s.titleBlock);
+  const language = useCircuitStore((s) => s.language);
+  const t = getUiText(language).exportModal;
   const updateTitleBlock = useCircuitStore((s) => s.updateTitleBlock);
   const storeProjectName = useCircuitStore((s) => s.projectName);
   const setProjectName = useCircuitStore((s) => s.setProjectName);
@@ -170,9 +173,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const themeOptions: Array<{ id: ExportTheme; label: string }> = [
-    { id: 'light', label: 'Sáng' },
-    { id: 'dark', label: 'Tối' },
-    { id: 'transparent', label: 'Trong suốt' },
+    { id: 'light', label: t.themeLight },
+    { id: 'dark', label: t.themeDark },
+    { id: 'transparent', label: t.themeTransparent },
   ];
 
   return createPortal(
@@ -181,7 +184,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       onMouseDown={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Xem trước khi xuất và in sơ đồ mạch"
+      aria-label={t.dialogAria}
     >
       <div
         className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
@@ -192,7 +195,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div className="flex items-start sm:items-center justify-between gap-2 min-w-0">
             <div className="min-w-0">
               <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                Xem trước khi xuất / In sơ đồ
+                {t.title}
               </h2>
               <p className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
                 {report.titleBlock.organization} · {report.titleBlock.drawingCode} · {liveProject.project_name}
@@ -202,7 +205,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               type="button"
               onClick={onClose}
               className="shrink-0 sm:hidden rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
-              aria-label="Đóng hộp xuất"
+              aria-label={t.closeAria}
             >
               <X className="h-4 w-4" />
             </button>
@@ -223,7 +226,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
-                Ảnh & In
+                {t.tabPreview}
               </button>
               <button
                 type="button"
@@ -236,14 +239,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
-                BOM ({report.totalParts})
+                {t.tabBom} ({report.totalParts})
               </button>
             </div>
             <button
               type="button"
               onClick={onClose}
               className="hidden sm:inline-flex shrink-0 rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
-              aria-label="Đóng hộp xuất"
+              aria-label={t.closeAria}
             >
               <X className="h-4 w-4" />
             </button>
@@ -439,15 +442,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   onClick={() => setShowTitleEditor((v) => !v)}
                   className="flex w-full items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-600 hover:text-sky-700 dark:text-slate-300 dark:hover:text-sky-300 cursor-pointer"
                 >
-                  <span>Thông tin khung bản vẽ</span>
+                  <span>{t.titleBlockSection}</span>
                   <span className="font-mono text-[10px] text-sky-600 dark:text-sky-400">
-                    {showTitleEditor ? 'Thu gọn' : 'Chỉnh sửa'}
+                    {showTitleEditor ? t.collapse : t.edit}
                   </span>
                 </button>
                 {showTitleEditor && (
                   <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] dark:border-slate-700 dark:bg-slate-800/50">
                     <label className="block space-y-0.5">
-                      <span className="text-slate-500 dark:text-slate-400">Đơn vị / Thương hiệu</span>
+                      <span className="text-slate-500 dark:text-slate-400">{t.orgLabel}</span>
                       <input
                         type="text"
                         value={storeTitleBlock.organization ?? 'DIENTUVN'}
@@ -456,7 +459,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       />
                     </label>
                     <label className="block space-y-0.5">
-                      <span className="text-slate-500 dark:text-slate-400">Tên bản vẽ / Dự án</span>
+                      <span className="text-slate-500 dark:text-slate-400">{t.subtitleLabel}</span>
+                      <input
+                        type="text"
+                        placeholder={t.subtitlePlaceholder}
+                        value={storeTitleBlock.subtitle ?? 'BẢN VẼ ĐIỆN & THỦY LỰC'}
+                        onChange={(e) => updateTitleBlock({ subtitle: e.target.value })}
+                        className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                      />
+                    </label>
+                    <label className="block space-y-0.5">
+                      <span className="text-slate-500 dark:text-slate-400">{t.drawingTitleLabel}</span>
                       <input
                         type="text"
                         value={storeTitleBlock.drawingTitle ?? storeProjectName}
@@ -469,7 +482,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     </label>
                     <div className="grid grid-cols-2 gap-1.5">
                       <label className="block space-y-0.5">
-                        <span className="text-slate-500 dark:text-slate-400">Mã bản vẽ</span>
+                        <span className="text-slate-500 dark:text-slate-400">{t.drawingCodeLabel}</span>
                         <input
                           type="text"
                           value={storeTitleBlock.drawingCode ?? 'DVN-001'}
@@ -478,7 +491,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                         />
                       </label>
                       <label className="block space-y-0.5">
-                        <span className="text-slate-500 dark:text-slate-400">Phiên bản</span>
+                        <span className="text-slate-500 dark:text-slate-400">{t.revisionLabel}</span>
                         <input
                           type="text"
                           value={storeTitleBlock.revision ?? '1.0'}
@@ -488,7 +501,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       </label>
                     </div>
                     <label className="block space-y-0.5">
-                      <span className="text-slate-500 dark:text-slate-400">Ngày lập</span>
+                      <span className="text-slate-500 dark:text-slate-400">{t.dateLabel}</span>
                       <input
                         type="date"
                         value={storeTitleBlock.date ?? new Date().toISOString().slice(0, 10)}
@@ -497,7 +510,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       />
                     </label>
                     <label className="block space-y-0.5">
-                      <span className="text-slate-500 dark:text-slate-400">Tác giả ứng dụng</span>
+                      <span className="text-slate-500 dark:text-slate-400">{t.authorLabel}</span>
                       <input
                         type="text"
                         value={storeTitleBlock.author ?? 'Bùi Trung Tín (f5tc5t87)'}
@@ -506,20 +519,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       />
                     </label>
                     <label className="block space-y-0.5">
-                      <span className="text-slate-500 dark:text-slate-400">Người thiết kế</span>
+                      <span className="text-slate-500 dark:text-slate-400">{t.designerLabel}</span>
                       <input
                         type="text"
-                        placeholder="Nhập tên của bạn..."
+                        placeholder={t.designerPlaceholder}
                         value={storeTitleBlock.designer ?? ''}
                         onChange={(e) => updateTitleBlock({ designer: e.target.value })}
                         className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
                       />
                     </label>
                     <label className="block space-y-0.5">
-                      <span className="text-slate-500 dark:text-slate-400">Ghi chú kỹ thuật</span>
+                      <span className="text-slate-500 dark:text-slate-400">{t.notesLabel}</span>
                       <textarea
                         rows={2}
-                        placeholder="Ghi chú thi công, bảo vệ, áp suất..."
+                        placeholder={t.notesPlaceholder}
                         value={storeTitleBlock.notes ?? ''}
                         onChange={(e) => updateTitleBlock({ notes: e.target.value })}
                         className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"

@@ -124,7 +124,24 @@ export type ComponentType =
   | 'vfd_drive'
   | 'submersible_pump_dc'
   | 'microphone'
-  | 'sd_card';
+  | 'sd_card'
+  // Cong ket noi tieu chuan & Phich/O cam dien AC
+  | 'jack_audio_35'
+  | 'jack_dc_barrel'
+  | 'usb_20'
+  | 'usb_30'
+  | 'usb_mini'
+  | 'usb_micro'
+  | 'usb_type_c'
+  | 'lightning_port'
+  | 'pin_header'
+  | 'terminal_block'
+  | 'rj11_jack'
+  | 'rj45_jack'
+  | 'ac_plug_1p'
+  | 'ac_socket_1p'
+  | 'ac_plug_3p'
+  | 'ac_socket_3p';
 
 export type LedColor = 'red' | 'green' | 'blue' | 'yellow';
 
@@ -178,6 +195,10 @@ export interface WireJunction {
   wireIds: string[];
 }
 
+export type PinRole = 'power' | 'gnd' | 'signal' | 'nc';
+
+export type PinoutMode = 'compact' | 'full';
+
 export interface PinDefinition {
   id: string;
   label: string;
@@ -187,6 +208,10 @@ export interface PinDefinition {
   /** Preferred direction vector for wire routing */
   dirX: number;
   dirY: number;
+  /** Phan loai vai tro chan (nguon, mass, tin hieu, khong ket noi) */
+  role?: PinRole;
+  /** Danh sach ten alias de tuong thich nguoc voi mach cu */
+  aliases?: string[];
 }
 
 export interface CircuitComponentProperties {
@@ -390,6 +415,12 @@ export interface CircuitComponentProperties {
   oledBitmap?: string;
   /** Hiển thị hoặc ẩn nhãn ký hiệu PCB (mặc định true) */
   designatorVisible?: boolean;
+  /** Chế độ hiển thị & đấu nối chân: 'compact' (rút gọn tương thích ngược) hoặc 'full' (đủ chân thực tế) */
+  pinMode?: PinoutMode;
+  /** Số chân linh hoạt cho header / jack 2–24 chân hoặc cọc domino 2–12 cực */
+  pinCount?: number;
+  /** Kiểu đầu nối: đầu đực ('male') hoặc đầu cái ('female') */
+  gender?: 'male' | 'female';
 }
 
 export interface CircuitComponent {
@@ -478,6 +509,7 @@ export interface Wire {
 /** Thông tin khung tên bản vẽ kỹ thuật (Engineering Title Block) */
 export interface DrawingTitleBlock {
   organization?: string;
+  subtitle?: string;
   drawingTitle?: string;
   drawingCode?: string;
   revision?: string;

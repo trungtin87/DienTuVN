@@ -1,4 +1,5 @@
 import { COMPONENT_DEFS, getPinWorldPosition } from '../engine/componentMeta';
+import { getComponentFrameSize } from '../engine/pinoutCatalog';
 import type { CircuitComponent, Wire, WireJunction, WireWaypoint } from '../engine/types';
 
 export interface Point2D {
@@ -59,8 +60,9 @@ function getObstacleForComponent(comp: CircuitComponent, pad: number): ObstacleR
   if (!def) return null;
   const swapped = ((comp.rotation % 180) + 180) % 180 === 90;
   const scale = comp.scale ?? 1;
-  const hw = ((swapped ? def.height : def.width) / 2) * scale + pad;
-  const hh = ((swapped ? def.width : def.height) / 2) * scale + pad;
+  const size = getComponentFrameSize(comp, def);
+  const hw = ((swapped ? size.height : size.width) / 2) * scale + pad;
+  const hh = ((swapped ? size.width : size.height) / 2) * scale + pad;
   return {
     id: comp.id,
     minX: comp.x - hw,

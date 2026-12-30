@@ -1,6 +1,7 @@
 import React from 'react';
 import { COMPONENT_DEFS, getPinWorldPosition } from '../../engine/componentMeta';
 import { evaluateWireThermal } from '../../engine/physics';
+import { getComponentFrameSize } from '../../engine/pinoutCatalog';
 import type { CircuitComponent, Wire, WireSimulationResult } from '../../engine/types';
 import { buildSvgPathWithBridges, type CrossingBridge } from '../../utils/wireGeometry';
 
@@ -28,8 +29,9 @@ function getComponentBodyRect(comp: CircuitComponent, pad = 12): Rect | null {
   if (!def) return null;
   const rad = ((comp.rotation % 180) + 180) % 180;
   const swapped = rad === 90;
-  const hw = (swapped ? def.height : def.width) / 2 + pad;
-  const hh = (swapped ? def.width : def.height) / 2 + pad;
+  const size = getComponentFrameSize(comp, def);
+  const hw = (swapped ? size.height : size.width) / 2 + pad;
+  const hh = (swapped ? size.width : size.height) / 2 + pad;
   return {
     minX: comp.x - hw,
     maxX: comp.x + hw,
@@ -358,8 +360,9 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
   const isPipe = wire.kind === 'pipe';
   const isPipeBurst = isPipe && isSimulating && Boolean(simResult?.pipeBurst);
   const isBurned = !isPipe && Boolean(wire.burned);
-  const isActive = isSimulating && !isBurned && simResult?.active;
   const current = simResult?.current ?? 0;
+  const absCurrent = Math.abs(current);
+  const isActive = isSimulating && !isBurned && (simResult?.active || absCurrent >= 1e-7);
   const thermal = !isPipe && isSimulating
     ? evaluateWireThermal(isBurned ? 0 : current, wire.gaugeMm2, isBurned)
     : evaluateWireThermal(0, wire.gaugeMm2, isBurned);
@@ -372,15 +375,14 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
     ? Math.max(6, Math.min(13, (wire.pipeDiameterMm ?? 25) * 0.24))
     : 0;
 
-  // Tốc độ và độ rõ dòng chảy tỷ lệ theo cường độ dòng điện (thang log để dòng nhỏ µA/mA vẫn hiển thị mượt)
-  const absCurrent = Math.abs(current);
+  // Tốc độ và độ rõ dòng chảy theo thang log/min-max để dòng nhỏ (0.1 µA – 10 mA như ESP32/OLED/SD/Micro) luôn chạy rõ từ Dương sang Âm
   const currentLogNorm = isPipe
     ? 1
-    : Math.max(0, Math.min(1, (Math.log10(Math.max(1e-6, absCurrent)) + 6) / 5.5));
+    : Math.max(0, Math.min(1, (Math.log10(Math.max(1e-7, absCurrent)) + 7) / 6.5));
   const durationSec = isPipe
     ? Math.max(0.35, Math.min(1.6, 1200 / Math.max(100, simResult?.flowRateLph ?? 200)))
-    : Math.max(0.28, Math.min(2.8, 2.8 - currentLogNorm * 2.48));
-  const flowOpacity = isPipe ? 1 : 0.45 + currentLogNorm * 0.55;
+    : Math.max(0.3, Math.min(1.65, 1.65 - currentLogNorm * 1.35));
+  const flowOpacity = isPipe ? 1 : 0.78 + currentLogNorm * 0.22;
   const reverse = !isPipe && current < 0;
 
   // Midpoint anchors for quick click-and-drag bend insertion when selected
@@ -625,8 +627,8 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
           fill="none"
           stroke="#fef08a"
           strokeOpacity={flowOpacity}
-          strokeWidth={4}
-          strokeDasharray="3 21"
+          strokeWidth={isSelected ? 4.4 : 3.8}
+          strokeDasharray="4 20"
           strokeLinecap="round"
           strokeLinejoin="round"
           className="wire-current-flow pointer-events-none"

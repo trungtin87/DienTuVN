@@ -5,6 +5,7 @@ import { ensureComponentDesignators } from './designator';
 const STORAGE_KEY = 'mach_ky_current_project_v1';
 const THEME_KEY = 'mach_ky_theme_v1';
 const GROUPS_KEY = 'mach_ky_saved_groups_v1';
+const WIKI_FONT_SIZE_KEY = 'mach_ky_wiki_font_size_v1';
 
 export function saveProjectToStorage(project: CircuitProject): void {
   try {
@@ -160,6 +161,7 @@ export function parseProjectJson(raw: string): CircuitProject | null {
         ? {
             titleBlock: {
               ...(typeof parsed.titleBlock.organization === 'string' ? { organization: parsed.titleBlock.organization } : {}),
+              ...(typeof parsed.titleBlock.subtitle === 'string' ? { subtitle: parsed.titleBlock.subtitle } : {}),
               ...(typeof parsed.titleBlock.drawingTitle === 'string' ? { drawingTitle: parsed.titleBlock.drawingTitle } : {}),
               ...(typeof parsed.titleBlock.drawingCode === 'string' ? { drawingCode: parsed.titleBlock.drawingCode } : {}),
               ...(typeof parsed.titleBlock.revision === 'string' ? { revision: parsed.titleBlock.revision } : {}),
@@ -227,6 +229,47 @@ export function loadAutoRouteFromStorage(): boolean {
 export function saveAutoRouteToStorage(enabled: boolean): void {
   try {
     localStorage.setItem(AUTO_ROUTE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Bỏ qua lỗi đầy bộ nhớ
+  }
+}
+
+const LANGUAGE_KEY = 'mach_ky_language_v1';
+
+export function loadLanguageFromStorage(): 'vi' | 'en' {
+  try {
+    const val = localStorage.getItem(LANGUAGE_KEY);
+    if (val === 'en' || val === 'vi') return val;
+  } catch {
+    // Bỏ qua lỗi trình duyệt riêng tư
+  }
+  return 'vi';
+}
+
+export function saveLanguageToStorage(lang: 'vi' | 'en'): void {
+  try {
+    localStorage.setItem(LANGUAGE_KEY, lang);
+  } catch {
+    // Bỏ qua lỗi đầy bộ nhớ
+  }
+}
+
+export function loadWikiFontSizeFromStorage(): number {
+  try {
+    const raw = localStorage.getItem(WIKI_FONT_SIZE_KEY);
+    if (!raw) return 12;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 12;
+    return Math.min(18, Math.max(11, Math.round(n)));
+  } catch {
+    return 12;
+  }
+}
+
+export function saveWikiFontSizeToStorage(sizePx: number): void {
+  try {
+    const clamped = Math.min(18, Math.max(11, Math.round(sizePx)));
+    localStorage.setItem(WIKI_FONT_SIZE_KEY, String(clamped));
   } catch {
     // Bỏ qua lỗi đầy bộ nhớ
   }
