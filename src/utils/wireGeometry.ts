@@ -72,6 +72,56 @@ function getObstacleForComponent(comp: CircuitComponent, pad: number): ObstacleR
   };
 }
 
+function getSegmentOverlapMetrics(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  existing: RoutedSegment[],
+  laneSpacing: number
+): { overlapCount: number; overlapLen: number; nearCount: number; nearLen: number } {
+  const horiz = Math.abs(ay - by) < 0.5;
+  let overlapCount = 0;
+  let overlapLen = 0;
+  let nearCount = 0;
+  let nearLen = 0;
+  for (const seg of existing) {
+    if (seg.horiz !== horiz) continue;
+    if (horiz) {
+      const minA = Math.min(ax, bx);
+      const maxA = Math.max(ax, bx);
+      const minS = Math.min(seg.a.x, seg.b.x);
+      const maxS = Math.max(seg.a.x, seg.b.x);
+      const span = Math.min(maxA, maxS) - Math.max(minA, minS);
+      if (span <= 1) continue;
+      const dy = Math.abs(ay - seg.a.y);
+      if (dy < 2) {
+        overlapCount += 1;
+        overlapLen += span;
+      } else if (dy < laneSpacing - 1) {
+        nearCount += 1;
+        nearLen += span;
+      }
+    } else {
+      const minA = Math.min(ay, by);
+      const maxA = Math.max(ay, by);
+      const minS = Math.min(seg.a.y, seg.b.y);
+      const maxS = Math.max(seg.a.y, seg.b.y);
+      const span = Math.min(maxA, maxS) - Math.max(minA, minS);
+      if (span <= 1) continue;
+      const dx = Math.abs(ax - seg.a.x);
+      if (dx < 2) {
+        overlapCount += 1;
+        overlapLen += span;
+      } else if (dx < laneSpacing - 1) {
+        nearCount += 1;
+        nearLen += span;
+      }
+    }
+  }
+  return { overlapCount, overlapLen, nearCount, nearLen };
+}
+
 function segmentOverlapPenalty(
   ax: number,
   ay: number,
@@ -82,39 +132,51 @@ function segmentOverlapPenalty(
   overlapPenalty: number,
   proximityPenalty: number
 ): number {
-  const horiz = Math.abs(ay - by) < 0.5;
-  let penalty = 0;
-  for (const seg of existing) {
-    if (seg.horiz !== horiz) continue;
-    if (horiz) {
-      const minA = Math.min(ax, bx);
-      const maxA = Math.max(ax, bx);
-      const minS = Math.min(seg.a.x, seg.b.x);
-      const maxS = Math.max(seg.a.x, seg.b.x);
-      if (maxA <= minS + 1 || minA >= maxS - 1) continue;
-      const dy = Math.abs(ay - seg.a.y);
-      if (dy < 2) penalty += overlapPenalty;
-      else if (dy < laneSpacing) penalty += proximityPenalty;
-    } else {
-      const minA = Math.min(ay, by);
-      const maxA = Math.max(ay, by);
-      const minS = Math.min(seg.a.y, seg.b.y);
-      const maxS = Math.max(seg.a.y, seg.b.y);
-      if (maxA <= minS + 1 || minA >= maxS - 1) continue;
-      const dx = Math.abs(ax - seg.a.x);
-      if (dx < 2) penalty += overlapPenalty;
-      else if (dx < laneSpacing) penalty += proximityPenalty;
+  const m = getSegmentOverlapMetrics(ax, ay, bx, by, existing, laneSpacing);
+  return (
+    m.overlapCount * overlapPenalty +
+    m.overlapLen * 3.5 +
+    m.nearCount * proximityPenalty +
+    m.nearLen * 0.45
+  );
+}
+
+/** Chuẩn hóa vector hướng thoát chân về đúng 1 trong 4 trục trực giao */
+function normalizeCardinalDir(dx: number, dy: number): { dx: number; dy: number; dirIdx: number } {
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    const sx = dx < 0 ? -1 : 1;
+    return { dx: sx, dy: 0, dirIdx: sx > 0 ? 0 : 1 };
+  }
+  const sy = dy < 0 ? -1 : 1;
+  return { dx: 0, dy: sy, dirIdx: sy > 0 ? 2 : 3 };
+}
+
+function buildSortedUniqueTracks(values: number[], mustKeep: number[], minGap = 1): number[] {
+  const result: number[] = [];
+  // Ưu tiên giữ nguyên tuyệt đối tọa độ trục chân để không bao giờ bị lệch góc xéo
+  for (const v of mustKeep) {
+    if (!Number.isFinite(v)) continue;
+    if (!result.some((existing) => Math.abs(existing - v) < 0.25)) {
+      result.push(v);
     }
   }
-  return penalty;
+  for (const v of values) {
+    if (!Number.isFinite(v)) continue;
+    const rounded = Math.round(v);
+    if (!result.some((existing) => Math.abs(existing - rounded) < minGap)) {
+      result.push(rounded);
+    }
+  }
+  result.sort((a, b) => a - b);
+  return result;
 }
 
 /**
- * Thuật toán tự động đi dây trực giao Manhattan A*:
- * - Vuông góc 90° theo lưới
- * - Phạt nặng khi đi xuyên thân linh kiện & nhãn chân
- * - Hạn chế số góc cua (bendPenalty)
- * - Giãn cách dây song song để không dính/đè lên nhau
+ * Thuật toán tự động đi dây trực giao kiểu Tinkercad / KiCad (Sparse-Track Manhattan A*):
+ * - Luôn giữ ĐÚNG trục tọa độ của chân linh kiện (KHÔNG làm tròn lệch trục gây móc xéo).
+ * - Mọi đoạn dây đều vuông góc 90° tuyệt đối.
+ * - Ưu tiên đường thẳng (0 góc) -> chữ L (1 góc) -> chữ Z (2 góc) ngắn gọn, dễ đọc.
+ * - Khi bị chắn thân linh kiện hoặc chồng dây, dùng A* trên lưới tọa độ thưa (Hanan tracks + làn song song).
  */
 export function routeWireManhattan(
   start: { x: number; y: number; dirX: number; dirY: number },
@@ -123,124 +185,315 @@ export function routeWireManhattan(
   existingSegments: RoutedSegment[] = [],
   options: AutoRouteOptions = {}
 ): Point2D[] {
-  const step = options.gridStep ?? 20;
-  const bendPenalty = options.bendPenalty ?? 42;
-  const bodyPenalty = options.bodyPenalty ?? 650;
-  const overlapPenalty = options.overlapPenalty ?? 120;
-  const proximityPenalty = options.proximityPenalty ?? 26;
-  const laneSpacing = options.laneSpacing ?? 16;
-  const stub = options.stubLength ?? 20;
-  const maxExpansions = options.maxExpansions ?? 1400;
+  const bendPenalty = options.bendPenalty ?? 140;
+  const bodyPenalty = options.bodyPenalty ?? 12000;
+  const overlapPenalty = options.overlapPenalty ?? 260;
+  const proximityPenalty = options.proximityPenalty ?? 42;
+  const laneSpacing = options.laneSpacing ?? 14;
+  const baseStub = options.stubLength ?? 18;
+  const maxExpansions = options.maxExpansions ?? 2200;
+  const backtrackPenalty = 480;
 
-  const snap = (v: number) => Math.round(v / step) * step;
+  const sDir = normalizeCardinalDir(start.dirX, start.dirY);
+  const eDir = normalizeCardinalDir(end.dirX, end.dirY);
+  const oppositeDir = (d: number) => (d === 0 ? 1 : d === 1 ? 0 : d === 2 ? 3 : 2);
+
+  // Rút ngắn đoạn thoát chân nếu 2 chân đối diện nhau quá gần để không bị lố qua nhau
+  let sStub = baseStub;
+  let eStub = baseStub;
+  const directDx = end.x - start.x;
+  const directDy = end.y - start.y;
+  if (sDir.dy === 0 && eDir.dy === 0 && sDir.dx === -eDir.dx && Math.sign(directDx) === sDir.dx) {
+    const gap = Math.abs(directDx);
+    if (gap < baseStub * 2) {
+      sStub = Math.max(4, Math.floor(gap / 2));
+      eStub = Math.max(4, gap - sStub);
+    }
+  } else if (sDir.dx === 0 && eDir.dx === 0 && sDir.dy === -eDir.dy && Math.sign(directDy) === sDir.dy) {
+    const gap = Math.abs(directDy);
+    if (gap < baseStub * 2) {
+      sStub = Math.max(4, Math.floor(gap / 2));
+      eStub = Math.max(4, gap - sStub);
+    }
+  }
+
+  // Giữ nguyên tuyệt đối tọa độ trục chân (KHÔNG snap lệch!) để loại bỏ mọi nét xéo/móc câu
   const s1: Point2D = {
-    x: snap(start.x + (start.dirX || 0) * stub),
-    y: snap(start.y + (start.dirY || 0) * stub),
+    x: start.x + sDir.dx * sStub,
+    y: start.y + sDir.dy * sStub,
   };
   const e1: Point2D = {
-    x: snap(end.x + (end.dirX || 0) * stub),
-    y: snap(end.y + (end.dirY || 0) * stub),
+    x: end.x + eDir.dx * eStub,
+    y: end.y + eDir.dy * eStub,
   };
 
-  // Thử đường L/Z trực tiếp trước nếu hoàn toàn thông thoáng & không trùng dây
-  const quickCandidates: Point2D[][] = [];
-  if (Math.abs(s1.x - e1.x) < 1 || Math.abs(s1.y - e1.y) < 1) {
-    quickCandidates.push([{ x: start.x, y: start.y }, s1, e1, { x: end.x, y: end.y }]);
-  } else {
-    const midX = snap((s1.x + e1.x) / 2);
-    const midY = snap((s1.y + e1.y) / 2);
-    quickCandidates.push(
-      [{ x: start.x, y: start.y }, s1, { x: e1.x, y: s1.y }, e1, { x: end.x, y: end.y }],
-      [{ x: start.x, y: start.y }, s1, { x: s1.x, y: e1.y }, e1, { x: end.x, y: end.y }],
-      [{ x: start.x, y: start.y }, s1, { x: midX, y: s1.y }, { x: midX, y: e1.y }, e1, { x: end.x, y: end.y }],
-      [{ x: start.x, y: start.y }, s1, { x: s1.x, y: midY }, { x: e1.x, y: midY }, e1, { x: end.x, y: end.y }]
-    );
-  }
+  // Trường hợp hiếm: 2 chân nối thẳng mặt nhau không lệch trục
+  const alignedStraightX =
+    Math.abs(start.x - end.x) < 0.5 &&
+    sDir.dx === 0 &&
+    eDir.dx === 0 &&
+    Math.sign(end.y - start.y) === sDir.dy &&
+    sDir.dy === -eDir.dy;
+  const alignedStraightY =
+    Math.abs(start.y - end.y) < 0.5 &&
+    sDir.dy === 0 &&
+    eDir.dy === 0 &&
+    Math.sign(end.x - start.x) === sDir.dx &&
+    sDir.dx === -eDir.dx;
 
   const hitsRect = (a: Point2D, b: Point2D, r: ObstacleRect): boolean => {
     const minX = Math.min(a.x, b.x);
     const maxX = Math.max(a.x, b.x);
     const minY = Math.min(a.y, b.y);
     const maxY = Math.max(a.y, b.y);
-    if (Math.abs(a.y - b.y) < 0.8) return a.y > r.minY && a.y < r.maxY && maxX > r.minX && minX < r.maxX;
-    if (Math.abs(a.x - b.x) < 0.8) return a.x > r.minX && a.x < r.maxX && maxY > r.minY && minY < r.maxY;
+    if (Math.abs(a.y - b.y) < 0.5) {
+      return a.y > r.minY + 0.5 && a.y < r.maxY - 0.5 && maxX > r.minX + 0.5 && minX < r.maxX - 0.5;
+    }
+    if (Math.abs(a.x - b.x) < 0.5) {
+      return a.x > r.minX + 0.5 && a.x < r.maxX - 0.5 && maxY > r.minY + 0.5 && minY < r.maxY - 0.5;
+    }
     return false;
   };
 
-  let bestQuick: { pts: Point2D[]; cost: number } | null = null;
-  for (const cand of quickCandidates) {
-    const clean = simplifyOrthogonalPoints(cand);
-    let blocked = false;
+  const evalCandidate = (rawPts: Point2D[]) => {
+    const clean = simplifyOrthogonalPoints(rawPts);
     let cost = 0;
+    let bodyHits = 0;
+    let overlapCount = 0;
+    let bends = 0;
     for (let i = 0; i < clean.length - 1; i++) {
       const a = clean[i];
       const b = clean[i + 1];
       const len = Math.abs(b.x - a.x) + Math.abs(b.y - a.y);
       cost += len;
-      if (i > 0) cost += bendPenalty;
-      const isPinStub = clean.length >= 4 && (i === 0 || i === clean.length - 2);
-      if (!isPinStub) {
+
+      const isStartSeg = i === 0;
+      const isEndSeg = i === clean.length - 2;
+      const segDir = normalizeCardinalDir(b.x - a.x, b.y - a.y).dirIdx;
+
+      if (i > 0) {
+        bends += 1;
+        cost += bendPenalty;
+      }
+      // Phạt nếu đoạn thoát/vào chân đi ngược chiều pin
+      if (isStartSeg && segDir === oppositeDir(sDir.dirIdx)) cost += backtrackPenalty;
+      if (isEndSeg && segDir === eDir.dirIdx) cost += backtrackPenalty;
+
+      // Chỉ kiểm tra va chạm thân linh kiện trên phần ngoài đoạn thoát chân (sStub / eStub)
+      // để đường thẳng / chữ L đi tới các chân sát thân (như motor_1p IN) không bị giật bậc nhỏ
+      let checkA = a;
+      let checkB = b;
+      let skipBodyCheck = false;
+      if (isStartSeg && len <= sStub + 1) {
+        skipBodyCheck = true;
+      } else if (isEndSeg && len <= eStub + 1) {
+        skipBodyCheck = true;
+      } else {
+        if (isStartSeg && len > sStub) {
+          const ux = (b.x - a.x) / len;
+          const uy = (b.y - a.y) / len;
+          checkA = { x: a.x + ux * sStub, y: a.y + uy * sStub };
+        }
+        if (isEndSeg && len > eStub) {
+          const ux = (b.x - a.x) / len;
+          const uy = (b.y - a.y) / len;
+          checkB = { x: b.x - ux * eStub, y: b.y - uy * eStub };
+        }
+      }
+
+      if (!skipBodyCheck && Math.hypot(checkB.x - checkA.x, checkB.y - checkA.y) > 0.5) {
         for (const r of obstacles) {
-          if (hitsRect(a, b, r)) {
-            blocked = true;
-            break;
+          if (hitsRect(checkA, checkB, r)) {
+            bodyHits += 1;
+            cost += bodyPenalty;
           }
         }
       }
-      if (blocked) break;
-      cost += segmentOverlapPenalty(
-        a.x,
-        a.y,
-        b.x,
-        b.y,
-        existingSegments,
-        laneSpacing,
-        overlapPenalty,
-        proximityPenalty
-      );
+
+      const ov = getSegmentOverlapMetrics(a.x, a.y, b.x, b.y, existingSegments, laneSpacing);
+      overlapCount += ov.overlapCount;
+      cost +=
+        ov.overlapCount * overlapPenalty +
+        ov.overlapLen * 3.5 +
+        ov.nearCount * proximityPenalty +
+        ov.nearLen * 0.45;
     }
-    if (!blocked && (!bestQuick || cost < bestQuick.cost)) {
-      bestQuick = { pts: clean, cost };
+    return { pts: clean, cost, bodyHits, overlapCount, bends };
+  };
+
+  if (alignedStraightX || alignedStraightY) {
+    const direct = evalCandidate([
+      { x: start.x, y: start.y },
+      { x: end.x, y: end.y },
+    ]);
+    if (direct.bodyHits === 0 && direct.overlapCount === 0) {
+      return direct.pts;
     }
   }
-  if (bestQuick && bestQuick.cost < Math.abs(end.x - start.x) + Math.abs(end.y - start.y) + bendPenalty * 3 + 40) {
+
+  // Tạo tập ứng viên trực tiếp kiểu Tinkercad (0, 1, 2 góc vuông) ngay trên đúng trục chân
+  const quickCandidates: Point2D[][] = [];
+  if (Math.abs(s1.x - e1.x) < 0.5 || Math.abs(s1.y - e1.y) < 0.5) {
+    quickCandidates.push([{ x: start.x, y: start.y }, s1, e1, { x: end.x, y: end.y }]);
+  } else {
+    // Nếu 2 chân vuông góc nhau (1 ngang, 1 dọc), ưu tiên góc chữ L trực tiếp (chỉ 1 góc vuông, không giật bậc nhỏ)
+    const sIsHoriz = sDir.dy === 0;
+    const eIsHoriz = eDir.dy === 0;
+    if (sIsHoriz !== eIsHoriz) {
+      const corner: Point2D = sIsHoriz
+        ? { x: end.x, y: start.y }
+        : { x: start.x, y: end.y };
+      const forwardFromStart =
+        sIsHoriz
+          ? (corner.x - start.x) * sDir.dx >= sStub - 0.5
+          : (corner.y - start.y) * sDir.dy >= sStub - 0.5;
+      const forwardFromEnd =
+        eIsHoriz
+          ? (corner.x - end.x) * eDir.dx >= eStub - 0.5
+          : (corner.y - end.y) * eDir.dy >= eStub - 0.5;
+      if (forwardFromStart && forwardFromEnd) {
+        quickCandidates.push([{ x: start.x, y: start.y }, corner, { x: end.x, y: end.y }]);
+      }
+    }
+    const midX = Math.round((s1.x + e1.x) / 2);
+    const midY = Math.round((s1.y + e1.y) / 2);
+    quickCandidates.push(
+      [{ x: start.x, y: start.y }, s1, { x: e1.x, y: s1.y }, e1, { x: end.x, y: end.y }],
+      [{ x: start.x, y: start.y }, s1, { x: s1.x, y: e1.y }, e1, { x: end.x, y: end.y }],
+      [
+        { x: start.x, y: start.y },
+        s1,
+        { x: midX, y: s1.y },
+        { x: midX, y: e1.y },
+        e1,
+        { x: end.x, y: end.y },
+      ],
+      [
+        { x: start.x, y: start.y },
+        s1,
+        { x: s1.x, y: midY },
+        { x: e1.x, y: midY },
+        e1,
+        { x: end.x, y: end.y },
+      ]
+    );
+  }
+
+  let bestQuick: ReturnType<typeof evalCandidate> | null = null;
+  for (const cand of quickCandidates) {
+    const res = evalCandidate(cand);
+    if (!bestQuick || res.cost < bestQuick.cost) {
+      bestQuick = res;
+    }
+  }
+
+  // Nếu có đường 0/1/2 góc hoàn toàn sạch sẽ (không đâm thân linh kiện, không đè dây) -> dùng ngay!
+  if (bestQuick && bestQuick.bodyHits === 0 && bestQuick.overlapCount === 0) {
     return bestQuick.pts;
   }
 
-  // Giới hạn hộp tìm kiếm A* quanh điểm đầu/cuối + vật cản lân cận
-  let bMinX = Math.min(start.x, end.x, s1.x, e1.x) - step * 6;
-  let bMaxX = Math.max(start.x, end.x, s1.x, e1.x) + step * 6;
-  let bMinY = Math.min(start.y, end.y, s1.y, e1.y) - step * 6;
-  let bMaxY = Math.max(start.y, end.y, s1.y, e1.y) + step * 6;
+  // Xây dựng lưới tọa độ thưa (Hanan-style sparse tracks) quanh hành lang đầu-cuối
+  const margin = 120;
+  let bMinX = Math.min(start.x, end.x, s1.x, e1.x) - margin;
+  let bMaxX = Math.max(start.x, end.x, s1.x, e1.x) + margin;
+  let bMinY = Math.min(start.y, end.y, s1.y, e1.y) - margin;
+  let bMaxY = Math.max(start.y, end.y, s1.y, e1.y) + margin;
+
+  const relevantObs: ObstacleRect[] = [];
   for (const r of obstacles) {
     if (r.maxX >= bMinX && r.minX <= bMaxX && r.maxY >= bMinY && r.minY <= bMaxY) {
-      bMinX = Math.min(bMinX, snap(r.minX) - step * 2);
-      bMaxX = Math.max(bMaxX, snap(r.maxX) + step * 2);
-      bMinY = Math.min(bMinY, snap(r.minY) - step * 2);
-      bMaxY = Math.max(bMaxY, snap(r.maxY) + step * 2);
+      relevantObs.push(r);
+      bMinX = Math.min(bMinX, r.minX - laneSpacing * 2.5);
+      bMaxX = Math.max(bMaxX, r.maxX + laneSpacing * 2.5);
+      bMinY = Math.min(bMinY, r.minY - laneSpacing * 2.5);
+      bMaxY = Math.max(bMaxY, r.maxY + laneSpacing * 2.5);
     }
   }
 
-  type AStarNode = { key: string; x: number; y: number; dir: number; g: number; f: number; parent: string | null };
+  const rawXs: number[] = [Math.round((s1.x + e1.x) / 2)];
+  const rawYs: number[] = [Math.round((s1.y + e1.y) / 2)];
+  const clearPad = 10;
+
+  for (const r of relevantObs) {
+    rawXs.push(r.minX - clearPad, r.minX - clearPad - laneSpacing, r.maxX + clearPad, r.maxX + clearPad + laneSpacing);
+    rawYs.push(r.minY - clearPad, r.minY - clearPad - laneSpacing, r.maxY + clearPad, r.maxY + clearPad + laneSpacing);
+  }
+  for (const seg of existingSegments) {
+    const minSx = Math.min(seg.a.x, seg.b.x);
+    const maxSx = Math.max(seg.a.x, seg.b.x);
+    const minSy = Math.min(seg.a.y, seg.b.y);
+    const maxSy = Math.max(seg.a.y, seg.b.y);
+    if (maxSx < bMinX || minSx > bMaxX || maxSy < bMinY || minSy > bMaxY) continue;
+    if (seg.horiz) {
+      rawYs.push(seg.a.y - laneSpacing, seg.a.y + laneSpacing);
+    } else {
+      rawXs.push(seg.a.x - laneSpacing, seg.a.x + laneSpacing);
+    }
+  }
+
+  const mustXs = [s1.x, e1.x];
+  const mustYs = [s1.y, e1.y];
+  // Chỉ giữ thêm trục ngoài cùng khi cần né song song
+  const xs = buildSortedUniqueTracks(
+    rawXs.filter((x) => x >= bMinX && x <= bMaxX),
+    mustXs,
+    2
+  );
+  const ys = buildSortedUniqueTracks(
+    rawYs.filter((y) => y >= bMinY && y <= bMaxY),
+    mustYs,
+    2
+  );
+
+  const findTrackIdx = (arr: number[], val: number) => {
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < arr.length; i++) {
+      const d = Math.abs(arr[i] - val);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  };
+
+  const sIx = findTrackIdx(xs, s1.x);
+  const sIy = findTrackIdx(ys, s1.y);
+  const eIx = findTrackIdx(xs, e1.x);
+  const eIy = findTrackIdx(ys, e1.y);
+  const desiredEndDir = oppositeDir(eDir.dirIdx);
+
+  type AStarNode = {
+    key: string;
+    ix: number;
+    iy: number;
+    dir: number;
+    g: number;
+    f: number;
+    parent: string | null;
+  };
+
   const dirs = [
-    { dx: step, dy: 0 },
-    { dx: -step, dy: 0 },
-    { dx: 0, dy: step },
-    { dx: 0, dy: -step },
+    { dix: 1, diy: 0 },
+    { dix: -1, diy: 0 },
+    { dix: 0, diy: 1 },
+    { dix: 0, diy: -1 },
   ];
-  const makeKey = (x: number, y: number, d: number) => `${x},${y},${d}`;
-  const heur = (x: number, y: number) => Math.abs(e1.x - x) + Math.abs(e1.y - y);
+  const makeKey = (ix: number, iy: number, d: number) => `${ix},${iy},${d}`;
+  const heur = (ix: number, iy: number) => Math.abs(xs[eIx] - xs[ix]) + Math.abs(ys[eIy] - ys[iy]);
 
   const open: AStarNode[] = [];
   const bestG = new Map<string, number>();
   const nodes = new Map<string, AStarNode>();
+
   const startNode: AStarNode = {
-    key: makeKey(s1.x, s1.y, -1),
-    x: s1.x,
-    y: s1.y,
-    dir: -1,
+    key: makeKey(sIx, sIy, sDir.dirIdx),
+    ix: sIx,
+    iy: sIy,
+    dir: sDir.dirIdx,
     g: 0,
-    f: heur(s1.x, s1.y),
+    f: heur(sIx, sIy),
     parent: null,
   };
   open.push(startNode);
@@ -248,6 +501,7 @@ export function routeWireManhattan(
   nodes.set(startNode.key, startNode);
 
   let goalKey: string | null = null;
+  let goalCost = Infinity;
   let expansions = 0;
 
   while (open.length > 0 && expansions < maxExpansions) {
@@ -256,35 +510,51 @@ export function routeWireManhattan(
       if (open[i].f < open[bestIdx].f) bestIdx = i;
     }
     const cur = open.splice(bestIdx, 1)[0];
-    if (cur.x === e1.x && cur.y === e1.y) {
-      goalKey = cur.key;
-      break;
+    if (cur.g > goalCost) break;
+
+    if (cur.ix === eIx && cur.iy === eIy) {
+      const entryPenalty =
+        cur.dir === desiredEndDir ? 0 : cur.dir === eDir.dirIdx ? backtrackPenalty : bendPenalty;
+      const total = cur.g + entryPenalty;
+      if (total < goalCost) {
+        goalCost = total;
+        goalKey = cur.key;
+      }
+      continue;
     }
     expansions += 1;
 
+    const ax = xs[cur.ix];
+    const ay = ys[cur.iy];
+
     for (let dIdx = 0; dIdx < 4; dIdx++) {
-      const nx = cur.x + dirs[dIdx].dx;
-      const ny = cur.y + dirs[dIdx].dy;
-      if (nx < bMinX || nx > bMaxX || ny < bMinY || ny > bMaxY) continue;
-      if (cur.dir !== -1 && Math.floor(cur.dir / 2) === Math.floor(dIdx / 2) && cur.dir !== dIdx) {
-        continue; // Không quay đầu 180°
-      }
+      // Không quay đầu 180° ngược lại đoạn vừa đi
+      if (dIdx === oppositeDir(cur.dir)) continue;
 
-      let edgeCost = step;
-      if (cur.dir !== -1 && cur.dir !== dIdx) edgeCost += bendPenalty;
+      const nix = cur.ix + dirs[dIdx].dix;
+      const niy = cur.iy + dirs[dIdx].diy;
+      if (nix < 0 || nix >= xs.length || niy < 0 || niy >= ys.length) continue;
 
-      const aPt = { x: cur.x, y: cur.y };
-      const bPt = { x: nx, y: ny };
-      for (const r of obstacles) {
+      const bx = xs[nix];
+      const by = ys[niy];
+      const segLen = Math.abs(bx - ax) + Math.abs(by - ay);
+      if (segLen < 0.5) continue;
+
+      let edgeCost = segLen;
+      if (cur.dir !== dIdx) edgeCost += bendPenalty;
+
+      const aPt = { x: ax, y: ay };
+      const bPt = { x: bx, y: by };
+      for (const r of relevantObs) {
         if (hitsRect(aPt, bPt, r)) {
           edgeCost += bodyPenalty;
         }
       }
       edgeCost += segmentOverlapPenalty(
-        cur.x,
-        cur.y,
-        nx,
-        ny,
+        ax,
+        ay,
+        bx,
+        by,
         existingSegments,
         laneSpacing,
         overlapPenalty,
@@ -292,17 +562,18 @@ export function routeWireManhattan(
       );
 
       const ng = cur.g + edgeCost;
-      const nKey = makeKey(nx, ny, dIdx);
+      if (ng >= goalCost) continue;
+      const nKey = makeKey(nix, niy, dIdx);
       const prevG = bestG.get(nKey);
       if (prevG === undefined || ng < prevG) {
         bestG.set(nKey, ng);
         const node: AStarNode = {
           key: nKey,
-          x: nx,
-          y: ny,
+          ix: nix,
+          iy: niy,
           dir: dIdx,
           g: ng,
-          f: ng + heur(nx, ny),
+          f: ng + heur(nix, niy),
           parent: cur.key,
         };
         nodes.set(nKey, node);
@@ -317,12 +588,15 @@ export function routeWireManhattan(
     while (curKey) {
       const n = nodes.get(curKey);
       if (!n) break;
-      rev.push({ x: n.x, y: n.y });
+      rev.push({ x: xs[n.ix], y: ys[n.iy] });
       curKey = n.parent;
     }
     rev.push({ x: start.x, y: start.y });
     rev.reverse();
-    return simplifyOrthogonalPoints(rev);
+    const astarRes = evalCandidate(rev);
+    if (!bestQuick || astarRes.cost <= bestQuick.cost) {
+      return astarRes.pts;
+    }
   }
 
   return bestQuick ? bestQuick.pts : buildAutoOrthogonalPoints(start, end);
@@ -331,7 +605,8 @@ export function routeWireManhattan(
 /**
  * Tính đường polyline cho toàn bộ danh sách dây dẫn:
  * - Khi autoRouteEnabled = false: TUYỆT ĐỐI giữ nguyên 100% waypoints người dùng đặt và không chạy A*.
- * - Khi autoRouteEnabled = true: dây có waypoints tay vẫn giữ nguyên; dây tự động dùng A* né linh kiện & giãn cách dây song song.
+ * - Khi autoRouteEnabled = true: dây có waypoints tay vẫn giữ nguyên; dây tự động dùng lưới tọa độ thưa
+ *   (Tinkercad-style) né thân linh kiện & tách làn dây song song, KHÔNG BAO GIỜ tạo đoạn xéo.
  */
 export function computeAllWirePolylines(
   wires: Wire[],
@@ -348,7 +623,8 @@ export function computeAllWirePolylines(
 
   const allObstacles: ObstacleRect[] = [];
   for (const c of Object.values(componentsById)) {
-    const ob = getObstacleForComponent(c, 10);
+    // Dùng padding gọn (6px) để không nuốt nhầm các chân sát thân như motor_1p / solenoid_valve
+    const ob = getObstacleForComponent(c, 6);
     if (ob) allObstacles.push(ob);
   }
 
@@ -372,17 +648,20 @@ export function computeAllWirePolylines(
     }
   }
 
-  // Các dây còn lại chạy Manhattan A* lần lượt
-  for (const w of wires) {
-    if (polylineMap[w.id]) continue;
-    const fromComp = componentsById[w.from.componentId];
-    const toComp = componentsById[w.to.componentId];
-    if (!fromComp || !toComp) {
-      polylineMap[w.id] = [];
-      continue;
-    }
-    const start = getPinWorldPosition(fromComp, w.from.pin);
-    const end = getPinWorldPosition(toComp, w.to.pin);
+  // Các dây còn lại chạy định tuyến trực giao lần lượt (dây ngắn trước để bố cục gọn đẹp nhất)
+  const autoWires = wires
+    .filter((w) => !polylineMap[w.id])
+    .map((w) => {
+      const fromComp = componentsById[w.from.componentId];
+      const toComp = componentsById[w.to.componentId];
+      const start = fromComp ? getPinWorldPosition(fromComp, w.from.pin) : null;
+      const end = toComp ? getPinWorldPosition(toComp, w.to.pin) : null;
+      const dist = start && end ? Math.abs(end.x - start.x) + Math.abs(end.y - start.y) : 0;
+      return { w, start, end, dist };
+    })
+    .sort((a, b) => a.dist - b.dist);
+
+  for (const { w, start, end } of autoWires) {
     if (!start || !end) {
       polylineMap[w.id] = [];
       continue;
@@ -466,7 +745,7 @@ function buildAutoOrthogonalPoints(
   return simplifyOrthogonalPoints(pts);
 }
 
-/** Loại bỏ các điểm trùng nhau hoặc thẳng hàng dư thừa */
+/** Loại bỏ các điểm trùng nhau hoặc thẳng hàng dư thừa (kể cả đoạn gập ngược trên cùng trục) */
 export function simplifyOrthogonalPoints(pts: Point2D[]): Point2D[] {
   if (pts.length <= 2) return pts;
   const dedup: Point2D[] = [pts[0]];
@@ -477,19 +756,27 @@ export function simplifyOrthogonalPoints(pts: Point2D[]): Point2D[] {
     }
   }
   if (dedup.length <= 2) return dedup;
-  const out: Point2D[] = [dedup[0]];
-  for (let i = 1; i < dedup.length - 1; i++) {
-    const a = out[out.length - 1];
-    const b = dedup[i];
-    const c = dedup[i + 1];
-    const sameX = Math.abs(a.x - b.x) < 0.8 && Math.abs(b.x - c.x) < 0.8;
-    const sameY = Math.abs(a.y - b.y) < 0.8 && Math.abs(b.y - c.y) < 0.8;
-    if (!sameX && !sameY) {
+  let curr = dedup;
+  let changed = true;
+  while (changed && curr.length > 2) {
+    changed = false;
+    const out: Point2D[] = [curr[0]];
+    for (let i = 1; i < curr.length - 1; i++) {
+      const a = out[out.length - 1];
+      const b = curr[i];
+      const c = curr[i + 1];
+      const sameX = Math.abs(a.x - b.x) < 0.8 && Math.abs(b.x - c.x) < 0.8;
+      const sameY = Math.abs(a.y - b.y) < 0.8 && Math.abs(b.y - c.y) < 0.8;
+      if (sameX || sameY) {
+        changed = true;
+        continue;
+      }
       out.push(b);
     }
+    out.push(curr[curr.length - 1]);
+    curr = out;
   }
-  out.push(dedup[dedup.length - 1]);
-  return out;
+  return curr;
 }
 
 /**
@@ -499,7 +786,7 @@ export function simplifyOrthogonalPoints(pts: Point2D[]): Point2D[] {
 export function findSegmentCrossings(
   wirePolylines: Array<{ id: string; points: Point2D[] }>,
   junctions: WireJunction[] = [],
-  margin = 8
+  margin = 14
 ): {
   bridgesByWireId: Record<string, CrossingBridge[]>;
   allCrossings: Array<{ x: number; y: number; wireA: string; wireB: string; hasJunction: boolean }>;

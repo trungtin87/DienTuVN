@@ -212,8 +212,8 @@ export function buildOrthogonalPath(
     return clean.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`).join(' ');
   }
 
-  // Round corners slightly for polished wiring appearance
-  const radius = 8;
+  // Round corners tightly for crisp Tinkercad/CAD wiring appearance
+  const radius = 6;
   let d = `M ${clean[0].x} ${clean[0].y}`;
   for (let i = 1; i < clean.length - 1; i++) {
     const prev = clean[i - 1];
@@ -237,7 +237,7 @@ export function buildOrthogonalPath(
   return d;
 }
 
-export function pointsToRoundedPath(pts: Point[], radius = 8): string {
+export function pointsToRoundedPath(pts: Point[], radius = 6): string {
   const clean = collapsePoints(pts);
   if (clean.length <= 2) {
     return clean.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`).join(' ');

@@ -60,6 +60,67 @@ test('auto-routing OFF khóa hoàn toàn tọa độ waypoints thủ công, ON n
   assert.equal(cutsThroughCenter, false, 'Đường dây Manhattan A* không được xuyên tâm linh kiện r1');
 });
 
+test('auto-routing kieu Tinkercad: toan bo 13 mach mau va bo cuc bom/van deu vuong goc 90 do, khong co doan xeo/moc cau', () => {
+  // 1. Mọi dây của toàn bộ preset khi bật autoRoute đều tuyệt đối trực giao
+  for (const preset of CIRCUIT_PRESETS) {
+    const comps: Record<string, CircuitComponent> = {};
+    for (const c of preset.project.components) comps[c.id] = c;
+    const polylines = computeAllWirePolylines(preset.project.wires, comps, true);
+    for (const w of preset.project.wires) {
+      const pts = polylines[w.id];
+      if (!pts || pts.length < 2) continue;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const isHoriz = Math.abs(a.y - b.y) < 0.5;
+        const isVert = Math.abs(a.x - b.x) < 0.5;
+        assert.ok(
+          isHoriz || isVert,
+          `Dây ${w.id} trong ${preset.id} bị xéo: (${a.x},${a.y}) -> (${b.x},${b.y})`
+        );
+      }
+    }
+  }
+
+  // 2. Bố cục kéo thả giống ảnh thực tế: BN1 dưới trái M1, SW1 -> YV1, PS1 -> YV1, TK1 -> YV1
+  const layout: Record<string, CircuitComponent> = {
+    cb1: { id: 'cb1', type: 'cb_1p', x: 160, y: 260, rotation: 0, properties: {} },
+    m1: { id: 'm1', type: 'motor_1p', x: 160, y: 420, rotation: 0, properties: { motorHead: 'pump' } },
+    ps1: { id: 'ps1', type: 'power_supply', x: 520, y: 120, rotation: 0, properties: {} },
+    sw1: { id: 'sw1', type: 'switch', x: 380, y: 310, rotation: 0, properties: {} },
+    yv1: { id: 'yv1', type: 'solenoid_valve', x: 600, y: 400, rotation: 0, properties: {} },
+    bn1: { id: 'bn1', type: 'underground_tank', x: 120, y: 660, rotation: 0, properties: {} },
+    tk1: { id: 'tk1', type: 'water_tank', x: 400, y: 580, rotation: 0, properties: {} },
+  };
+  const wires: Wire[] = [
+    { id: 'cb_l', from: { componentId: 'cb1', pin: 'l_out' }, to: { componentId: 'm1', pin: 'l' }, color: '#ef4444' },
+    { id: 'cb_n', from: { componentId: 'cb1', pin: 'n_out' }, to: { componentId: 'm1', pin: 'n' }, color: '#94a3b8' },
+    { id: 'ps_sw', from: { componentId: 'ps1', pin: 'pos' }, to: { componentId: 'sw1', pin: 'p1' }, color: '#f97316' },
+    { id: 'sw_yv', from: { componentId: 'sw1', pin: 'p2' }, to: { componentId: 'yv1', pin: 'a1' }, color: '#f97316' },
+    { id: 'ps_yv', from: { componentId: 'ps1', pin: 'neg' }, to: { componentId: 'yv1', pin: 'a2' }, color: '#94a3b8' },
+    { id: 'bn_m1', kind: 'pipe', from: { componentId: 'bn1', pin: 'out' }, to: { componentId: 'm1', pin: 'p_in' }, color: '#0284c7' },
+    { id: 'm1_tk', kind: 'pipe', from: { componentId: 'm1', pin: 'p_out' }, to: { componentId: 'tk1', pin: 'in' }, color: '#0ea5e9' },
+    { id: 'tk_yv', kind: 'pipe', from: { componentId: 'tk1', pin: 'out' }, to: { componentId: 'yv1', pin: 'in' }, color: '#06b6d4' },
+  ];
+  const poly = computeAllWirePolylines(wires, layout, true);
+  // Kiểm tra ống hút BN1 -> M1 chỉ cần 1 góc L sạch sẽ (không giật bậc 6px)
+  assert.equal(poly.bn_m1.length, 3, `bn_m1 phải đi chữ L 1 góc gọn đẹp, thực tế: ${JSON.stringify(poly.bn_m1)}`);
+  // SW1 -> YV1 chỉ cần 1 góc L sạch sẽ
+  assert.equal(poly.sw_yv.length, 3, `sw_yv phải đi chữ L 1 góc gọn đẹp, thực tế: ${JSON.stringify(poly.sw_yv)}`);
+  // Mọi đoạn đều vuông góc 90 độ tuyệt đối
+  for (const w of wires) {
+    const pts = poly[w.id];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      assert.ok(
+        Math.abs(a.x - b.x) < 0.5 || Math.abs(a.y - b.y) < 0.5,
+        `Dây ${w.id} không vuông góc: (${a.x},${a.y}) -> (${b.x},${b.y})`
+      );
+    }
+  }
+});
+
 test('di chuyển và xóa wire_junction cập nhật đầu dây và dọn tham chiếu an toàn', async () => {
   const { useCircuitStore } = await import('../store/useCircuitStore');
   const store = useCircuitStore.getState();
