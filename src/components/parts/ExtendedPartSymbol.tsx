@@ -53,20 +53,63 @@ export const ExtendedPartSymbol: React.FC<ExtendedPartSymbolProps> = ({
 
     case 'oled_ssd1306': {
       const msg = properties.displayText || 'DIENTUVN';
+      const bitmap = properties.oledBitmap;
+      const hasBitmap = typeof bitmap === 'string' && bitmap.length === 512;
+      const textLines = msg.split('\n').slice(0, 4);
       return (
         <g>
           <rect x={-52} y={-38} width={104} height={76} rx={6} fill="#1d4ed8" stroke="#1e3a8a" strokeWidth={2} />
           <rect x={-44} y={-22} width={88} height={50} rx={3} fill="#020617" stroke="#334155" strokeWidth={1.5} />
           {powered ? (
-            <>
-              <rect x={-42} y={-20} width={84} height={12} fill="#0284c7" fillOpacity={0.25} />
-              <text x={0} y={-11} textAnchor="middle" fontSize={6.5} fill="#facc15" fontWeight={700} className="select-none font-mono">
-                OLED 0.96&quot; I2C
-              </text>
-              <text x={0} y={8} textAnchor="middle" fontSize={9.5} fill="#38bdf8" fontWeight={700} className="select-none font-mono">
-                {msg.slice(0, 12)}
-              </text>
-            </>
+            hasBitmap ? (
+              <g transform="translate(-40, -18)">
+                {Array.from({ length: 16 }).map((_, ry) =>
+                  Array.from({ length: 32 }).map((__, cx) => {
+                    if (bitmap[ry * 32 + cx] !== '1') return null;
+                    return (
+                      <rect
+                        key={`${ry}_${cx}`}
+                        x={cx * 2.5}
+                        y={ry * 2.6}
+                        width={2.2}
+                        height={2.2}
+                        fill="#38bdf8"
+                      />
+                    );
+                  })
+                )}
+              </g>
+            ) : textLines.length > 1 ? (
+              <>
+                <rect x={-42} y={-20} width={84} height={9} fill="#0284c7" fillOpacity={0.25} />
+                <text x={0} y={-13} textAnchor="middle" fontSize={5.4} fill="#facc15" fontWeight={700} className="select-none font-mono">
+                  OLED 0.96&quot; · SD
+                </text>
+                {textLines.map((ln, idx) => (
+                  <text
+                    key={idx}
+                    x={-40}
+                    y={-3 + idx * 8.2}
+                    fontSize={6.2}
+                    fill="#38bdf8"
+                    fontWeight={600}
+                    className="select-none font-mono"
+                  >
+                    {ln.slice(0, 18)}
+                  </text>
+                ))}
+              </>
+            ) : (
+              <>
+                <rect x={-42} y={-20} width={84} height={12} fill="#0284c7" fillOpacity={0.25} />
+                <text x={0} y={-11} textAnchor="middle" fontSize={6.5} fill="#facc15" fontWeight={700} className="select-none font-mono">
+                  OLED 0.96&quot; I2C
+                </text>
+                <text x={0} y={8} textAnchor="middle" fontSize={9.2} fill="#38bdf8" fontWeight={700} className="select-none font-mono">
+                  {msg.slice(0, 13)}
+                </text>
+              </>
+            )
           ) : (
             <text x={0} y={6} textAnchor="middle" fontSize={7.5} fill="#334155" className="select-none font-mono">
               SSD1306 OFF
@@ -261,6 +304,57 @@ export const ExtendedPartSymbol: React.FC<ExtendedPartSymbolProps> = ({
       );
     }
 
+    case 'microphone': {
+      const level = Math.max(0, Math.min(1, properties.micLevel ?? 0));
+      const recording = Boolean(properties.micRecording);
+      const barH = Math.max(4, Math.round(level * 28));
+      return (
+        <g>
+          <rect x={-38} y={-34} width={76} height={68} rx={8} fill="#0f172a" stroke={recording ? '#ef4444' : powered ? '#10b981' : '#475569'} strokeWidth={2} />
+          <rect x={-18} y={-24} width={22} height={32} rx={11} fill="#334155" stroke="#cbd5e1" strokeWidth={1.5} />
+          <line x1={-12} y1={-14} x2={-2} y2={-14} stroke="#94a3b8" strokeWidth={1.2} />
+          <line x1={-12} y1={-8} x2={-2} y2={-8} stroke="#94a3b8" strokeWidth={1.2} />
+          <line x1={-12} y1={-2} x2={-2} y2={-2} stroke="#94a3b8" strokeWidth={1.2} />
+          <path d="M -22 -4 A 15 15 0 0 0 8 -4" fill="none" stroke="#94a3b8" strokeWidth={1.8} />
+          <line x1={-7} y1={11} x2={-7} y2={19} stroke="#94a3b8" strokeWidth={2} />
+          <rect x={18} y={-20} width={8} height={28} rx={2} fill="#1e293b" stroke="#334155" strokeWidth={1} />
+          <rect x={19} y={8 - barH} width={6} height={barH} rx={1.5} fill={recording ? '#ef4444' : '#22c55e'} />
+          <circle cx={-26} cy={-22} r={3.5} fill={recording ? '#ef4444' : powered ? '#22c55e' : '#334155'} />
+          <text x={0} y={28} textAnchor="middle" fontSize={6.8} fontWeight={700} fill="#e2e8f0" className="select-none font-mono">
+            {recording ? 'REC ●' : 'MIC'}
+          </text>
+        </g>
+      );
+    }
+
+    case 'sd_card': {
+      const count = properties.sdMediaItems?.length ?? 0;
+      return (
+        <g>
+          <rect x={-44} y={-38} width={88} height={76} rx={6} fill="#1e3a8a" stroke={powered ? '#38bdf8' : '#334155'} strokeWidth={2} />
+          <path
+            d="M -22 -28 L 14 -28 L 24 -18 L 24 20 L -22 20 Z"
+            fill="#0f172a"
+            stroke="#94a3b8"
+            strokeWidth={1.5}
+          />
+          <rect x={-14} y={-22} width={5} height={11} rx={1} fill="#facc15" />
+          <rect x={-6} y={-22} width={5} height={11} rx={1} fill="#facc15" />
+          <rect x={2} y={-22} width={5} height={11} rx={1} fill="#facc15" />
+          <rect x={10} y={-22} width={5} height={11} rx={1} fill="#facc15" />
+          <text x={1} y={4} textAnchor="middle" fontSize={7.8} fontWeight={700} fill="#f8fafc" className="select-none font-mono">
+            µSD
+          </text>
+          <text x={1} y={14} textAnchor="middle" fontSize={5.8} fill="#7dd3fc" className="select-none font-mono">
+            {count} tệp
+          </text>
+          <text x={0} y={32} textAnchor="middle" fontSize={6.4} fontWeight={700} fill="#cbd5e1" className="select-none font-mono">
+            SD CARD SPI
+          </text>
+        </g>
+      );
+    }
+
     default:
       return null;
   }
@@ -282,4 +376,6 @@ export const EXTENDED_MINI_ICONS: Partial<Record<ComponentType, { bg: string; fg
   pilot_lamp: { bg: '#16a34a', fg: '#ffffff', lbl: 'HL' },
   vfd_drive: { bg: '#334155', fg: '#4ade80', lbl: 'VFD' },
   submersible_pump_dc: { bg: '#0e7490', fg: '#e0f2fe', lbl: 'BƠM' },
+  microphone: { bg: '#0f172a', fg: '#34d399', lbl: 'MIC' },
+  sd_card: { bg: '#1e3a8a', fg: '#facc15', lbl: 'µSD' },
 };

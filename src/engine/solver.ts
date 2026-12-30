@@ -492,7 +492,11 @@ function solveFixedTopology(
         });
       }
     } else if (
-      (comp.type === 'tmp36' || comp.type === 'pir_sensor' || comp.type === 'soil_moisture_sensor') &&
+      (comp.type === 'tmp36' ||
+        comp.type === 'pir_sensor' ||
+        comp.type === 'soil_moisture_sensor' ||
+        comp.type === 'dht22' ||
+        comp.type === 'microphone') &&
       !comp.properties.burned &&
       logicStates[comp.id]
     ) {
@@ -509,7 +513,7 @@ function solveFixedTopology(
           kind: 'logic',
         });
       }
-    } else if (comp.type === 'ic_555' && !comp.properties.burned) {
+    } else if (comp.type === 'ic_555' && !comp.properties.burned && logicStates[comp.id]) {
       const nOut = graph.pinToNode[getPinKey(comp.id, 'out')];
       const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
       if (nOut !== undefined && nGnd !== undefined) {
@@ -626,18 +630,22 @@ function solveFixedTopology(
           kind: 'logic',
         });
       }
-    } else if (isProgrammableChip(comp)) {
+    } else if (isProgrammableChip(comp) && !comp.properties.burned) {
       const n5 = graph.pinToNode[getPinKey(comp.id, 'v5')] ?? graph.pinToNode[getPinKey(comp.id, '5v')] ?? graph.pinToNode[getPinKey(comp.id, '3v3')];
       const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
-      if (n5 !== undefined && nGnd !== undefined) {
-        pushVs({
-          compId: comp.id,
-          nPos: n5,
-          nNeg: nGnd,
-          voltage: 5.0,
-          rInt: R_BATTERY_INT,
-          kind: 'mcu_v5',
-        });
+      const isUsb = Boolean(comp.properties.usbPowered);
+      const isPowered = isUsb || Boolean(logicStates[comp.id]);
+      if (n5 !== undefined && nGnd !== undefined && isPowered) {
+        if (isUsb) {
+          pushVs({
+            compId: comp.id,
+            nPos: n5,
+            nNeg: nGnd,
+            voltage: 5.0,
+            rInt: R_BATTERY_INT,
+            kind: 'mcu_v5',
+          });
+        }
         const mcuSt = mcuStates[comp.id] ?? getDefaultMcuState();
         for (const pin of MCU_DIGITAL_PINS) {
           const nPin = graph.pinToNode[getPinKey(comp.id, pin)];
@@ -653,7 +661,7 @@ function solveFixedTopology(
           });
         }
       }
-    } else if (comp.type === 'rf_rx') {
+    } else if (comp.type === 'rf_rx' && !comp.properties.burned && logicStates[comp.id]) {
       const nOut = graph.pinToNode[getPinKey(comp.id, 'out')];
       const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
       if (nOut !== undefined && nGnd !== undefined) {
@@ -667,7 +675,7 @@ function solveFixedTopology(
           kind: 'rf_rx_out',
         });
       }
-    } else if (comp.type === 'ultrasonic') {
+    } else if (comp.type === 'ultrasonic' && !comp.properties.burned && logicStates[comp.id]) {
       const nEcho = graph.pinToNode[getPinKey(comp.id, 'echo')];
       const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
       if (nEcho !== undefined && nGnd !== undefined) {
@@ -1348,8 +1356,18 @@ export function solveCircuitSinglePass(
     } else if (comp.type === 'reg_78xx' || comp.type === 'reg_3v3') {
       regOutVoltages[comp.id] = 0;
       regEffectiveR[comp.id] = 0.2;
-    } else if (comp.type === 'tmp36' || comp.type === 'pir_sensor' || comp.type === 'soil_moisture_sensor') {
-      logicStates[comp.id] = false;
+    } else if (
+      comp.type === 'tmp36' ||
+      comp.type === 'pir_sensor' ||
+      comp.type === 'soil_moisture_sensor' ||
+      comp.type === 'dht22' ||
+      comp.type === 'microphone' ||
+      comp.type === 'ic_555' ||
+      comp.type === 'rf_rx' ||
+      comp.type === 'ultrasonic' ||
+      isProgrammableChip(comp)
+    ) {
+      logicStates[comp.id] = isProgrammableChip(comp) && Boolean(comp.properties.usbPowered);
     } else if (comp.type === 'led_rgb') {
       const vf = 2.0;
       for (const ch of RGB_PINS) {
@@ -1625,13 +1643,31 @@ export function solveCircuitSinglePass(
           regEffectiveR[comp.id] = 0.2;
           changed = true;
         }
-      } else if (comp.type === 'tmp36' || comp.type === 'pir_sensor' || comp.type === 'soil_moisture_sensor') {
-        const nVcc = graph.pinToNode[getPinKey(comp.id, 'vcc')];
+      } else if (
+        comp.type === 'tmp36' ||
+        comp.type === 'pir_sensor' ||
+        comp.type === 'soil_moisture_sensor' ||
+        comp.type === 'dht22' ||
+        comp.type === 'microphone' ||
+        comp.type === 'ic_555' ||
+        comp.type === 'rf_rx' ||
+        comp.type === 'ultrasonic' ||
+        isProgrammableChip(comp)
+      ) {
+        const nVcc = isProgrammableChip(comp)
+          ? graph.pinToNode[getPinKey(comp.id, 'v5')] ??
+            graph.pinToNode[getPinKey(comp.id, '5v')] ??
+            graph.pinToNode[getPinKey(comp.id, '3v3')] ??
+            graph.pinToNode[getPinKey(comp.id, 'vin')]
+          : graph.pinToNode[getPinKey(comp.id, 'vcc')];
         const nGnd = graph.pinToNode[getPinKey(comp.id, 'gnd')];
         const vDiff = nVcc !== undefined && nGnd !== undefined
           ? Math.abs((solved.nodeVoltages[nVcc] ?? 0) - (solved.nodeVoltages[nGnd] ?? 0))
           : 0;
-        const nextPowered = vDiff >= 2.0;
+        const minV = comp.type === 'ic_555' ? 3.5 : isProgrammableChip(comp) ? 3.0 : 2.0;
+        const nextPowered =
+          !comp.properties.burned &&
+          ((isProgrammableChip(comp) && Boolean(comp.properties.usbPowered)) || vDiff >= minV);
         if (Boolean(logicStates[comp.id]) !== nextPowered) {
           logicStates[comp.id] = nextPowered;
           changed = true;
@@ -2163,16 +2199,19 @@ export function solveCircuitSinglePass(
         a3: toAdc(vA3),
       };
 
+      const isPowered =
+        !comp.properties.burned &&
+        (Boolean(comp.properties.usbPowered) || Math.abs(v5 - vGnd) >= 3.0);
       componentResults[comp.id] = {
         id: comp.id,
         pinVoltages: resPins,
-        current: mcuTotalOut,
+        current: isPowered ? mcuTotalOut : 0,
         voltageDrop: Math.abs(v5 - vGnd),
-        power: Math.abs(mcuTotalOut * 5),
-        brightness: 0,
-        status: 'ok',
-        analogReadA0,
-        analogReads,
+        power: isPowered ? Math.abs(mcuTotalOut * 5) : 0,
+        brightness: isPowered ? 1 : 0,
+        status: isPowered ? 'ok' : 'off',
+        analogReadA0: isPowered ? analogReadA0 : 0,
+        analogReads: isPowered ? analogReads : { a0: 0, a1: 0, a2: 0, a3: 0 },
       };
     } else if (comp.type === 'led_rgb') {
       const commonAnode = comp.properties.commonType === 'anode';
@@ -2276,8 +2315,13 @@ export function solveCircuitSinglePass(
       const powered = vSupply >= 3.0;
       let lcdLines: [string, string] = ['', ''];
       if (powered) {
-        const firstMcu = components.find(isProgrammableChip);
-        const mcuState = firstMcu ? mcuStates[firstMcu.id] : undefined;
+        const poweredMcu = components.find(
+          (c) =>
+            isProgrammableChip(c) &&
+            !c.properties.burned &&
+            (Boolean(c.properties.usbPowered) || Boolean(logicStates[c.id]))
+        );
+        const mcuState = poweredMcu ? mcuStates[poweredMcu.id] : undefined;
         if (mcuState?.lcdLines) {
           lcdLines = [mcuState.lcdLines[0] ?? '', mcuState.lcdLines[1] ?? ''];
         }
@@ -2991,7 +3035,7 @@ export function solveCircuitSinglePass(
       }
       const plcOutputs: Record<string, boolean> = {};
       for (let i = 0; i < 4; i++) {
-        const outHi = running && (ixVals[i] || (powered && i === 0));
+        const outHi = powered && running && (ixVals[i] || i === 0);
         plcOutputs[`%QX0.${i}`] = outHi;
         resPins[`qx${i}`] = outHi ? 24 : 0;
       }
@@ -3001,8 +3045,8 @@ export function solveCircuitSinglePass(
         current: powered ? 0.08 : 0,
         voltageDrop: Math.abs(v24 - vGnd),
         power: powered ? Math.abs(v24 - vGnd) * 0.08 : 0,
-        brightness: running ? (powered ? 1 : 0.4) : 0,
-        status: running ? (powered ? 'on' : 'ok') : 'off',
+        brightness: powered && running ? 1 : 0,
+        status: powered ? (running ? 'on' : 'ok') : 'off',
         plcOutputs,
       };
     } else if (comp.type === 'speaker') {

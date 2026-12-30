@@ -108,6 +108,8 @@ const PCB_PREFIX_MAP: Partial<Record<ComponentType, string>> = {
   pilot_lamp: 'HL',
   vfd_drive: 'VFD',
   submersible_pump_dc: 'P',
+  microphone: 'MIC',
+  sd_card: 'SD',
 };
 
 export function getDesignatorPrefix(type: ComponentType): string {

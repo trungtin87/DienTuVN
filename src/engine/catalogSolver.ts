@@ -67,6 +67,10 @@ export function getCatalogSensorOutputSpec(
       const vOut = Math.max(0.2, Math.min(3.3, 0.5 + (hum / 100) * 1.8 + ((tempC + 20) / 100) * 0.8));
       return { outPin: 'data', voltage: vOut, rOut: 120 };
     }
+    case 'microphone': {
+      const level = Math.max(0, Math.min(1, comp.properties.micLevel ?? 0));
+      return { outPin: 'out', voltage: Number((level * 3.3).toFixed(3)), rOut: 120 };
+    }
     default:
       return null;
   }
@@ -184,6 +188,8 @@ export function stampCatalogComponent(
       return true;
     }
     case 'dht22':
+    case 'microphone':
+    case 'sd_card':
     case 'oled_ssd1306':
     case 'opamp_lm358':
     case 'comparator_lm393':
@@ -383,11 +389,24 @@ export function extractCatalogResult(
     };
   }
 
-  const vccPin = def.pins.find((p) => p.id === 'vcc' || p.id === 'v5' || p.label === 'VCC');
+  const powerPins = def.pins.filter(
+    (p) =>
+      p.id === 'vcc' ||
+      p.id === 'v5' ||
+      p.id === 'v3v3' ||
+      p.id === 'vin' ||
+      p.id === 'vs' ||
+      p.label === 'VCC'
+  );
+  const vccPin = powerPins[0];
   const gndPin = def.pins.find((p) => p.id === 'gnd' || p.label === 'GND');
-  const vDiff =
-    vccPin && gndPin ? Math.abs((resPins[vccPin.id] ?? 0) - (resPins[gndPin.id] ?? 0)) : 0;
-  const powered = vDiff >= 2.0;
+  const vDiff = gndPin
+    ? powerPins.reduce(
+        (maxV, p) => Math.max(maxV, Math.abs((resPins[p.id] ?? 0) - (resPins[gndPin.id] ?? 0))),
+        0
+      )
+    : 0;
+  const powered = (comp.type === 'esp32' && Boolean(comp.properties.usbPowered)) || vDiff >= 2.0;
 
   // Sensor active output injection
   const sensorSpec = getCatalogSensorOutputSpec(comp);

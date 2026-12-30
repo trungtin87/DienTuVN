@@ -122,7 +122,9 @@ export type ComponentType =
   | 'estop_button'
   | 'pilot_lamp'
   | 'vfd_drive'
-  | 'submersible_pump_dc';
+  | 'submersible_pump_dc'
+  | 'microphone'
+  | 'sd_card';
 
 export type LedColor = 'red' | 'green' | 'blue' | 'yellow';
 
@@ -149,6 +151,25 @@ export type MotorHeadType = 'none' | 'pump';
 export type PipeMaterial = 'pvc' | 'hdpe' | 'steel';
 
 export type WireKind = 'wire' | 'pipe';
+
+export interface SdMediaItem {
+  id: string;
+  name: string;
+  kind: 'text' | 'image' | 'audio';
+  createdAt: number;
+  /** Nội dung văn bản thuần (cho file text) */
+  textContent?: string;
+  /** Dữ liệu ảnh bitmap đơn sắc 32x16 dạng chuỗi '0'/'1' để hiển thị trực tiếp lên OLED SSD1306 */
+  bitmap32x16?: string;
+  /** Thumbnail nhỏ dạng dataURL (nén gọn, tùy chọn) để xem trước trong bảng thuộc tính */
+  previewDataUrl?: string;
+  /** Thời lượng âm thanh tính bằng giây (nếu là bản ghi audio) */
+  durationSec?: number;
+  /** Dung lượng xấp xỉ tính bằng byte */
+  sizeBytes?: number;
+  /** Khóa lưu blob âm thanh trong IndexedDB cục bộ */
+  audioBlobId?: string;
+}
 
 export interface WireJunction {
   id: string;
@@ -353,6 +374,20 @@ export interface CircuitComponentProperties {
   vfdFreqHz?: number;
   /** Trạng thái nhấn giữ của nút dừng khẩn cấp E-Stop */
   estopLatched?: boolean;
+  /** Cấp nguồn USB 5V nội bộ cho bo MCU / Arduino / ESP32 (mặc định tắt với linh kiện kéo mới) */
+  usbPowered?: boolean;
+  /** Mức tín hiệu mô phỏng hoặc thực tế của micro (0..1) */
+  micLevel?: number;
+  /** Trạng thái micro đang thu âm trực tiếp từ thiết bị */
+  micRecording?: boolean;
+  /** Danh sách tệp lưu cục bộ trên thẻ nhớ SD (text, image 32x16 OLED, audio metadata) */
+  sdMediaItems?: SdMediaItem[];
+  /** ID tệp đang được chọn để đọc/hiển thị/phát trên thẻ nhớ SD */
+  sdSelectedId?: string;
+  /** Dòng bắt đầu cuộn khi hiển thị file văn bản dài trên màn hình OLED */
+  sdScrollLine?: number;
+  /** Nội dung bitmap 32x16 đơn sắc hiển thị trực tiếp trên OLED SSD1306 */
+  oledBitmap?: string;
   /** Hiển thị hoặc ẩn nhãn ký hiệu PCB (mặc định true) */
   designatorVisible?: boolean;
 }

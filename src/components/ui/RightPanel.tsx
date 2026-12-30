@@ -79,6 +79,7 @@ import { getDefaultDesignatorOffset } from '../../utils/designator';
 import { getWirePolylinePoints } from '../../utils/wireGeometry';
 import { ExtraMiniPartIcon } from '../parts/ExtraPartSymbol';
 import { ColorPickerControl } from './ColorPickerControl';
+import { MediaInspectorPanel } from './MediaInspectorPanel';
 import { RangeNumberInput } from './RangeNumberInput';
 import { SignalScope } from './SignalScope';
 
@@ -1744,6 +1745,43 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 aria-label="Độ ẩm DHT22"
               />
             </div>
+          </div>
+        )}
+
+        {/* Điều khiển thu âm Micro, Thẻ nhớ microSD và nội dung màn hình OLED */}
+        {(selectedComp.type === 'microphone' ||
+          selectedComp.type === 'sd_card' ||
+          selectedComp.type === 'oled_ssd1306') && (
+          <MediaInspectorPanel
+            component={selectedComp}
+            allComponents={components}
+            isSimulating={isSimulating}
+            updateProps={updateComponentProperties}
+            onNotify={showToast}
+          />
+        )}
+
+        {/* Công tắc nguồn USB 5V cho các bo vi điều khiển */}
+        {(selectedComp.type === 'mcu' ||
+          selectedComp.type === 'arduino_uno' ||
+          selectedComp.type === 'esp32') && (
+          <div className="rounded-lg border border-teal-200 bg-teal-50/50 p-2.5 dark:border-teal-900/60 dark:bg-teal-950/30 space-y-1.5">
+            <label className="flex cursor-pointer items-center justify-between text-[11.5px] font-semibold text-slate-800 dark:text-slate-100">
+              <span>Cấp nguồn USB ({selectedComp.type === 'esp32' ? '3.3V' : '5V'})</span>
+              <input
+                type="checkbox"
+                checked={Boolean(props.usbPowered)}
+                onChange={(e) =>
+                  updateComponentProperties(selectedComp.id, { usbPowered: e.target.checked })
+                }
+                className="h-4 w-4 rounded accent-teal-600"
+              />
+            </label>
+            <p className="text-[10px] leading-snug text-slate-600 dark:text-slate-400">
+              {props.usbPowered
+                ? 'Đang bật nguồn USB: chip có thể chạy chương trình Blockly ngay.'
+                : 'Đang tắt USB: chip chỉ chạy khi được cấp nguồn ngoài vào chân nguồn & GND.'}
+            </p>
           </div>
         )}
 

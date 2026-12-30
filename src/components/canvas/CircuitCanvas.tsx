@@ -214,6 +214,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     centerY?: number;
     startDist?: number;
     startAngle?: number;
+    originPoints?: Point2D[];
     moved: boolean;
   } | null>(null);
 
@@ -627,8 +628,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       dragState.wireId &&
       dragState.segIndex !== undefined
     ) {
-      const poly = polylineMap[dragState.wireId];
-      if (!poly || poly.length < 2) return;
+      const sourcePoly = dragState.originPoints ?? polylineMap[dragState.wireId];
+      if (!sourcePoly || sourcePoly.length < 2) return;
       if (!dragState.moved && Math.hypot(dx, dy) > 2) {
         commitHistory();
         setDragState((d) => (d ? { ...d, moved: true } : null));
@@ -636,11 +637,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       const snap = getSnappedPoint(world, snapReferencePoints);
       setSmartGuides(snap.guides);
       const movedWps = moveOrthogonalSegment(
-        poly,
+        sourcePoly,
         dragState.segIndex,
         snap.point.x,
         snap.point.y,
-        GRID_SIZE / 2
+        snapToGridEnabled ? GRID_SIZE / 2 : 1
       );
       updateWireWaypoints(dragState.wireId, movedWps, false);
     }
@@ -904,6 +905,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     segIndex: number
   ) => {
     if (e.button !== 0) return;
+    const poly = polylineMap[wireId];
+    const originPoints = poly ? poly.map((pt) => ({ x: pt.x, y: pt.y })) : undefined;
     setSelection({ kind: 'wire', id: wireId });
     setDragState({
       kind: 'segment',
@@ -913,6 +916,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       startClientY: e.clientY,
       originX: 0,
       originY: 0,
+      originPoints,
       moved: false,
     });
   };

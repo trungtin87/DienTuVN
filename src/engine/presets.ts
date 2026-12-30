@@ -616,7 +616,7 @@ export const CIRCUIT_PRESETS: PresetDefinition[] = [
           x: 340,
           y: 240,
           rotation: 0,
-          properties: { label: 'MCU Mini' },
+          properties: { label: 'MCU Mini', usbPowered: true },
         },
         {
           id: 'res_1',
@@ -815,7 +815,7 @@ export const CIRCUIT_PRESETS: PresetDefinition[] = [
           x: 240,
           y: 280,
           rotation: 0,
-          properties: { label: 'MCU Mini' },
+          properties: { label: 'MCU Mini', usbPowered: true },
         },
         {
           id: 'ry_1',
@@ -1454,7 +1454,7 @@ export const CIRCUIT_PRESETS: PresetDefinition[] = [
           x: 460,
           y: 280,
           rotation: 0,
-          properties: { label: 'Uno R3' },
+          properties: { label: 'Uno R3', usbPowered: true },
         },
         {
           id: 'lcd_1',
@@ -1723,6 +1723,413 @@ export const CIRCUIT_PRESETS: PresetDefinition[] = [
           from: { componentId: 'tk_high', pin: 'out' },
           to: { componentId: 'nz_1', pin: 'in' },
           color: '#0ea5e9',
+        },
+      ],
+      blocklyState: null,
+    },
+  },
+  {
+    id: 'esp32_media_hub',
+    name: 'ESP32 Media: Loa + Micro + Thẻ SD + OLED',
+    description:
+      'Mạch thử nghiệm đầy đủ gồm ESP32, Micro thu âm, Thẻ nhớ microSD (kèm sẵn tệp văn bản & ảnh bitmap 32×16), Loa (523Hz) và màn hình OLED SSD1306. Gạt 3 công tắc để bật/tắt nhanh Nhạc, Micro và màn hình Text OLED.',
+    project: {
+      project_name: 'mach_esp32_media_hub',
+      version: '1.0',
+      components: [
+        {
+          id: 'psu_1',
+          type: 'power_supply',
+          x: 140,
+          y: 140,
+          rotation: 0,
+          properties: {
+            voltage: 5,
+            label: 'Nguồn 5V DC',
+          },
+        },
+        {
+          id: 'sw_nhac',
+          type: 'switch',
+          x: 360,
+          y: 120,
+          rotation: 0,
+          properties: {
+            closed: false,
+            label: 'Mở Nhạc (Loa)',
+          },
+        },
+        {
+          id: 'sw_mic',
+          type: 'switch',
+          x: 360,
+          y: 260,
+          rotation: 0,
+          properties: {
+            closed: true,
+            label: 'Mở Micro',
+          },
+        },
+        {
+          id: 'sw_text',
+          type: 'switch',
+          x: 360,
+          y: 380,
+          rotation: 0,
+          properties: {
+            closed: true,
+            label: 'Mở Text OLED',
+          },
+        },
+        {
+          id: 'esp_1',
+          type: 'esp32',
+          x: 640,
+          y: 300,
+          rotation: 0,
+          properties: {
+            usbPowered: false,
+            label: 'ESP32 DevKit',
+          },
+        },
+        {
+          id: 'oled_1',
+          type: 'oled_ssd1306',
+          x: 940,
+          y: 180,
+          rotation: 0,
+          properties: {
+            label: 'OLED SSD1306',
+            displayText: '1.DIENTUVN DEMO\n2.Gạt SW để test\n3.Mở Thẻ SD xem\n4.Cuộn dòng ▲/▼',
+          },
+        },
+        {
+          id: 'sd_1',
+          type: 'sd_card',
+          x: 940,
+          y: 380,
+          rotation: 0,
+          properties: {
+            label: 'Thẻ microSD',
+            sdScrollLine: 0,
+            sdSelectedId: 'txt_demo_1',
+            sdMediaItems: [
+              {
+                id: 'txt_demo_1',
+                name: 'huong_dan.txt',
+                kind: 'text',
+                createdAt: 1700000000000,
+                sizeBytes: 124,
+                textContent:
+                  '1.DIENTUVN DEMO\n2.Gat SW de test\n3.Mo The SD xem\n4.Cuon dong ▲/▼\n5.Thu am bang MIC\n6.Anh bitmap 32x16',
+              },
+              {
+                id: 'img_demo_heart',
+                name: 'trai_tim.bmp',
+                kind: 'image',
+                createdAt: 1700000000001,
+                sizeBytes: 64,
+                bitmap32x16: [
+                  '00000000000000000000000000000000',
+                  '00000000001110000111000000000000',
+                  '00000000011111001111100000000000',
+                  '00000000111111111111110000000000',
+                  '00000000111111111111110000000000',
+                  '00000000111111111111110000000000',
+                  '00000000011111111111100000000000',
+                  '00000000001111111111000000000000',
+                  '00000000000111111110000000000000',
+                  '00000000000011111100000000000000',
+                  '00000000000001111000000000000000',
+                  '00000000000000110000000000000000',
+                  '00000000000000000000000000000000',
+                  '00000000000000000000000000000000',
+                  '00000000000000000000000000000000',
+                  '00000000000000000000000000000000',
+                ].join(''),
+              },
+            ],
+          },
+        },
+        {
+          id: 'mic_1',
+          type: 'microphone',
+          x: 640,
+          y: 520,
+          rotation: 0,
+          properties: {
+            micLevel: 0.4,
+            micRecording: false,
+            label: 'Micro Thu Âm',
+          },
+        },
+        {
+          id: 'spk_1',
+          type: 'speaker',
+          x: 360,
+          y: 520,
+          rotation: 0,
+          properties: {
+            speakerBand: 'mid',
+            impedance: 8,
+            ratedPower: 10,
+            frequencyHz: 523,
+            label: 'Loa Test (523Hz)',
+          },
+        },
+        {
+          id: 'j_vcc',
+          type: 'wire_junction',
+          x: 240,
+          y: 260,
+          rotation: 0,
+          properties: {},
+        },
+        {
+          id: 'j_gnd',
+          type: 'wire_junction',
+          x: 200,
+          y: 620,
+          rotation: 0,
+          properties: {},
+        },
+      ],
+      wires: [
+        // Thanh nguồn dương +5V DC
+        {
+          id: 'w_vcc_main',
+          from: { componentId: 'psu_1', pin: 'pos' },
+          to: { componentId: 'j_vcc', pin: 'p' },
+          waypoints: [{ x: 120, y: 260 }],
+          color: '#ef4444',
+        },
+        {
+          id: 'w_vcc_nhac',
+          from: { componentId: 'j_vcc', pin: 'p' },
+          to: { componentId: 'sw_nhac', pin: 'p1' },
+          waypoints: [{ x: 240, y: 120 }],
+          color: '#ef4444',
+        },
+        {
+          id: 'w_vcc_mic',
+          from: { componentId: 'j_vcc', pin: 'p' },
+          to: { componentId: 'sw_mic', pin: 'p1' },
+          color: '#ef4444',
+        },
+        {
+          id: 'w_vcc_text',
+          from: { componentId: 'j_vcc', pin: 'p' },
+          to: { componentId: 'sw_text', pin: 'p1' },
+          waypoints: [{ x: 240, y: 380 }],
+          color: '#ef4444',
+        },
+        {
+          id: 'w_vcc_esp',
+          from: { componentId: 'j_vcc', pin: 'p' },
+          to: { componentId: 'esp_1', pin: 'vin' },
+          waypoints: [
+            { x: 240, y: 210 },
+            { x: 520, y: 210 },
+            { x: 520, y: 270 },
+          ],
+          color: '#ef4444',
+        },
+        {
+          id: 'w_vcc_sd',
+          from: { componentId: 'j_vcc', pin: 'p' },
+          to: { componentId: 'sd_1', pin: 'vcc' },
+          waypoints: [
+            { x: 240, y: 70 },
+            { x: 820, y: 70 },
+            { x: 820, y: 356 },
+          ],
+          color: '#ef4444',
+        },
+
+        // Công tắc 1: Mở Nhạc -> Loa 523Hz + chân G12 ESP32
+        {
+          id: 'w_nhac_spk',
+          from: { componentId: 'sw_nhac', pin: 'p2' },
+          to: { componentId: 'spk_1', pin: 'pos' },
+          waypoints: [
+            { x: 460, y: 120 },
+            { x: 460, y: 460 },
+            { x: 340, y: 460 },
+          ],
+          color: '#f97316',
+        },
+        {
+          id: 'w_nhac_esp',
+          from: { componentId: 'sw_nhac', pin: 'p2' },
+          to: { componentId: 'esp_1', pin: 'd12' },
+          waypoints: [
+            { x: 480, y: 120 },
+            { x: 480, y: 320 },
+          ],
+          color: '#f97316',
+        },
+
+        // Công tắc 2: Mở Micro -> nguồn Micro (chân OUT Micro nối riêng vào G13 ESP32)
+        {
+          id: 'w_mic_pwr',
+          from: { componentId: 'sw_mic', pin: 'p2' },
+          to: { componentId: 'mic_1', pin: 'vcc' },
+          waypoints: [
+            { x: 500, y: 260 },
+            { x: 500, y: 588 },
+            { x: 620, y: 588 },
+          ],
+          color: '#10b981',
+        },
+        {
+          id: 'w_mic_sig',
+          from: { componentId: 'mic_1', pin: 'out' },
+          to: { componentId: 'esp_1', pin: 'd13' },
+          waypoints: [
+            { x: 660, y: 588 },
+            { x: 740, y: 588 },
+            { x: 740, y: 440 },
+            { x: 540, y: 440 },
+            { x: 540, y: 340 },
+          ],
+          color: '#10b981',
+        },
+
+        // Công tắc 3: Mở Text OLED -> nguồn OLED + chân G14 ESP32
+        {
+          id: 'w_text_oled',
+          from: { componentId: 'sw_text', pin: 'p2' },
+          to: { componentId: 'oled_1', pin: 'vcc' },
+          waypoints: [
+            { x: 460, y: 380 },
+            { x: 460, y: 100 },
+            { x: 910, y: 100 },
+          ],
+          color: '#0284c7',
+        },
+        {
+          id: 'w_text_esp',
+          from: { componentId: 'sw_text', pin: 'p2' },
+          to: { componentId: 'esp_1', pin: 'd14' },
+          waypoints: [
+            { x: 510, y: 380 },
+            { x: 510, y: 360 },
+          ],
+          color: '#0284c7',
+        },
+
+        // Bus I2C (ESP32 -> OLED) và SPI (ESP32 -> Thẻ SD)
+        {
+          id: 'w_i2c_sda',
+          from: { componentId: 'esp_1', pin: 'sda' },
+          to: { componentId: 'oled_1', pin: 'sda' },
+          waypoints: [
+            { x: 780, y: 260 },
+            { x: 780, y: 86 },
+            { x: 950, y: 86 },
+          ],
+          color: '#8b5cf6',
+        },
+        {
+          id: 'w_i2c_scl',
+          from: { componentId: 'esp_1', pin: 'scl' },
+          to: { componentId: 'oled_1', pin: 'scl' },
+          waypoints: [
+            { x: 796, y: 280 },
+            { x: 796, y: 108 },
+            { x: 930, y: 108 },
+          ],
+          color: '#eab308',
+        },
+        {
+          id: 'w_spi_cs',
+          from: { componentId: 'esp_1', pin: 'd2' },
+          to: { componentId: 'sd_1', pin: 'cs' },
+          waypoints: [
+            { x: 770, y: 310 },
+            { x: 770, y: 404 },
+          ],
+          color: '#f59e0b',
+        },
+        {
+          id: 'w_spi_sck',
+          from: { componentId: 'esp_1', pin: 'd4' },
+          to: { componentId: 'sd_1', pin: 'sck' },
+          waypoints: [
+            { x: 756, y: 330 },
+            { x: 756, y: 444 },
+            { x: 1020, y: 444 },
+            { x: 1020, y: 356 },
+          ],
+          color: '#06b6d4',
+        },
+        {
+          id: 'w_spi_mosi',
+          from: { componentId: 'esp_1', pin: 'd5' },
+          to: { componentId: 'sd_1', pin: 'mosi' },
+          waypoints: [
+            { x: 744, y: 350 },
+            { x: 744, y: 460 },
+            { x: 1036, y: 460 },
+            { x: 1036, y: 380 },
+          ],
+          color: '#ec4899',
+        },
+
+        // Thanh GND chung
+        {
+          id: 'w_gnd_main',
+          from: { componentId: 'psu_1', pin: 'neg' },
+          to: { componentId: 'j_gnd', pin: 'p' },
+          waypoints: [
+            { x: 160, y: 620 },
+          ],
+          color: '#334155',
+        },
+        {
+          id: 'w_gnd_spk',
+          from: { componentId: 'j_gnd', pin: 'p' },
+          to: { componentId: 'spk_1', pin: 'neg' },
+          waypoints: [{ x: 380, y: 620 }],
+          color: '#334155',
+        },
+        {
+          id: 'w_gnd_mic',
+          from: { componentId: 'j_gnd', pin: 'p' },
+          to: { componentId: 'mic_1', pin: 'gnd' },
+          waypoints: [{ x: 640, y: 620 }],
+          color: '#334155',
+        },
+        {
+          id: 'w_gnd_sd',
+          from: { componentId: 'j_gnd', pin: 'p' },
+          to: { componentId: 'sd_1', pin: 'gnd' },
+          waypoints: [
+            { x: 840, y: 620 },
+            { x: 840, y: 380 },
+          ],
+          color: '#334155',
+        },
+        {
+          id: 'w_gnd_esp',
+          from: { componentId: 'j_gnd', pin: 'p' },
+          to: { componentId: 'esp_1', pin: 'gnd' },
+          waypoints: [
+            { x: 560, y: 620 },
+            { x: 560, y: 290 },
+          ],
+          color: '#334155',
+        },
+        {
+          id: 'w_gnd_oled',
+          from: { componentId: 'j_gnd', pin: 'p' },
+          to: { componentId: 'oled_1', pin: 'gnd' },
+          waypoints: [
+            { x: 1060, y: 620 },
+            { x: 1060, y: 118 },
+            { x: 890, y: 118 },
+          ],
+          color: '#334155',
         },
       ],
       blocklyState: null,

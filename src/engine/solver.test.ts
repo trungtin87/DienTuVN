@@ -168,8 +168,8 @@ test('Logic gates AND, OR, NOT drive 5V/0V output accurately', () => {
   approx(res.components.g_not.pinVoltages.out, 5.0, 0.05);
 });
 
-test('MCU drives digital pin D2 HIGH (5V) to light LED and reads A0 analog voltage', () => {
-  const components: CircuitComponent[] = [
+test('MCU chỉ chạy D2 và đọc A0 khi được cấp nguồn (USB hoặc nguồn ngoài)', () => {
+  const baseComponents: CircuitComponent[] = [
     { id: 'mcu_1', type: 'mcu', x: 0, y: 0, rotation: 0, properties: {} },
     { id: 'res_1', type: 'resistor', x: 100, y: 0, rotation: 0, properties: { resistance: 220 } },
     { id: 'led_1', type: 'led', x: 200, y: 0, rotation: 0, properties: { color: 'green', forwardVoltage: 2.0, maxCurrent: 0.03 } },
@@ -184,7 +184,23 @@ test('MCU drives digital pin D2 HIGH (5V) to light LED and reads A0 analog volta
     { id: 'w6', from: { componentId: 'pot_1', pin: 'wiper' }, to: { componentId: 'mcu_1', pin: 'a0' }, color: '#0284c7' },
   ];
 
-  const onRes = solveCircuit(components, wires, {
+  // Khi CHƯA cấp nguồn USB và không có nguồn ngoài: MCU phải tắt, D2 = 0V, LED không sáng
+  const unpoweredRes = solveCircuit(baseComponents, wires, {
+    transient: {
+      capacitorVoltages: {},
+      mcuStates: { mcu_1: { digitalOut: { d2: true, d3: false, d4: false, d5: false }, lcdLines: ['', ''] } },
+    },
+  });
+  assert.equal(unpoweredRes.components.mcu_1.status, 'off');
+  assert.equal(unpoweredRes.components.led_1.status, 'off');
+  approx(unpoweredRes.components.mcu_1.pinVoltages.d2 ?? 0, 0, 0.05, 'unpowered MCU D2 must be 0V');
+
+  // Khi BẬT cấp nguồn USB 5V: MCU chạy D2=5V, LED sáng và đọc đúng A0 giữa dải
+  const poweredComponents: CircuitComponent[] = baseComponents.map((c) =>
+    c.id === 'mcu_1' ? { ...c, properties: { usbPowered: true } } : c
+  );
+
+  const onRes = solveCircuit(poweredComponents, wires, {
     transient: {
       capacitorVoltages: {},
       mcuStates: { mcu_1: { digitalOut: { d2: true, d3: false, d4: false, d5: false }, lcdLines: ['', ''] } },
@@ -194,7 +210,7 @@ test('MCU drives digital pin D2 HIGH (5V) to light LED and reads A0 analog volta
   approx(onRes.components.led_1.current, (5 - 2) / (220 + 15), 1e-3, 'MCU D2 LED current');
   assert.ok(Math.abs((onRes.components.mcu_1.analogReadA0 ?? 0) - 512) <= 5, 'A0 mid-scale analog read');
 
-  const offRes = solveCircuit(components, wires, {
+  const offRes = solveCircuit(poweredComponents, wires, {
     transient: {
       capacitorVoltages: {},
       mcuStates: { mcu_1: { digitalOut: { d2: false, d3: false, d4: false, d5: false }, lcdLines: ['', ''] } },

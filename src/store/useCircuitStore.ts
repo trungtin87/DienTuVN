@@ -895,7 +895,39 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
       state.updateComponentProperties(id, { estopLatched: nextLatched, closed: !nextLatched }, false);
       return;
     }
-    state.updateComponentProperties(id, { closed: !target.properties.closed }, false);
+    const nextClosed = !target.properties.closed;
+    state.updateComponentProperties(id, { closed: nextClosed }, false);
+    if (target.id === 'sw_nhac') {
+      state.showToast(
+        nextClosed
+          ? 'Đã bật Nhạc: loa đang phát âm thanh test 523Hz (kiểm tra nút loa trên thanh công cụ).'
+          : 'Đã tắt Nhạc (Loa ngắt nguồn).',
+        'info'
+      );
+    } else if (target.id === 'sw_mic') {
+      state.showToast(
+        nextClosed
+          ? 'Đã bật nguồn Micro: nhấn vào Micro để thu âm thật từ máy tính/điện thoại!'
+          : 'Đã ngắt nguồn Micro (OUT = 0V).',
+        'info'
+      );
+    } else if (target.id === 'sw_text') {
+      if (nextClosed) {
+        const sd = state.components.find((c) => c.type === 'sd_card');
+        const oled = state.components.find((c) => c.type === 'oled_ssd1306');
+        const items = sd?.properties.sdMediaItems ?? [];
+        const textItem =
+          items.find((it) => it.id === sd?.properties.sdSelectedId && it.kind === 'text') ??
+          items.find((it) => it.kind === 'text');
+        if (oled && textItem?.textContent) {
+          const lines = textItem.textContent.split('\n').slice(0, 4).join('\n');
+          state.updateComponentProperties(oled.id, { oledBitmap: undefined, displayText: lines }, false);
+        }
+        state.showToast('Đã bật OLED: chọn Thẻ microSD để cuộn dòng ▲/▼ hoặc xem ảnh 32×16!', 'info');
+      } else {
+        state.showToast('Đã tắt màn hình OLED SSD1306.', 'info');
+      }
+    }
   },
 
   deleteSelected: () => {
@@ -1794,6 +1826,10 @@ export const useCircuitStore = create<CircuitState>((set, get) => ({
     for (const c of components) {
       if (isProgrammableChip(c) && mcuRunners[c.id]) {
         const compRes = simulationResult?.components[c.id];
+        const isMcuPowered =
+          !c.properties.burned &&
+          (Boolean(c.properties.usbPowered) || compRes?.status === 'ok');
+        if (!isMcuPowered) continue;
         const a0 = compRes?.analogReadA0 ?? 0;
         if (mcuRunners[c.id].step(dt, a0, compRes?.analogReads)) {
           mcuChanged = true;
